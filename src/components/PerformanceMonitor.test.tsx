@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { recordRender } from '../lib/performance';
 import { PerformanceMonitor, Profiled } from './PerformanceMonitor';
 
 // Mock the performance module
@@ -220,7 +221,7 @@ describe('Profiled component', () => {
 
       // recordRender should be called with the component id
       // Note: This test assumes DEV mode is enabled
-      expect(h.recordRender).toBeDefined();
+      expect(recordRender).toBeDefined();
     });
 
     it('passes id to Profiler', () => {

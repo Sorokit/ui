@@ -202,9 +202,7 @@ export function WalletConnectModal({
       setIsMobile(isMobileEnvironment());
     };
 
-    // Deferred so the effect body never sets state synchronously; extensions
-    // that inject shortly after open are caught by the events and the poll.
-    const initialId = window.setTimeout(refresh, 0);
+    refresh();
     window.addEventListener("stellar#initialized", refresh);
     window.addEventListener("stellar:initialized", refresh);
     const pollId = window.setInterval(refresh, 200);
@@ -212,7 +210,6 @@ export function WalletConnectModal({
 
     return () => {
       active = false;
-      window.clearTimeout(initialId);
       window.removeEventListener("stellar#initialized", refresh);
       window.removeEventListener("stellar:initialized", refresh);
       window.clearInterval(pollId);
