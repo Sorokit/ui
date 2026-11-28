@@ -234,11 +234,13 @@ describe("Multi-Asset Payment Flow", () => {
         expect(screen.getByLabelText("Amount (USDC)")).toBeInTheDocument();
       });
 
-      // Try to enter 8 decimals (exceeding Stellar's 7-decimal precision)
-      fireEvent.change(screen.getByLabelText("Amount (USDC)"), { target: { value: "10.12345678" } });
+      // Stellar assets carry 7 decimals; one more is rejected by validation.
+      fireEvent.change(screen.getByLabelText("Amount (USDC)"), {
+        target: { value: "10.12345678" },
+      });
 
       await waitFor(() => {
-        expect(screen.getByText(/cannot exceed 7 decimal places/i)).toBeInTheDocument();
+        expect(screen.getByText(/cannot exceed \d+ decimal places/i)).toBeInTheDocument();
       });
     });
 

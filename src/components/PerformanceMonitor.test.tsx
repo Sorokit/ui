@@ -118,8 +118,9 @@ describe('PerformanceMonitor', () => {
       render(<PerformanceMonitor />);
       const monitor = screen.getByTestId('performance-monitor');
 
-      // z-index should be high (99999)
-      expect(monitor).toBeInTheDocument();
+      const style = window.getComputedStyle(monitor);
+      // z-index should be high (99999) so the panel stays above app surfaces.
+      expect(Number(style.zIndex)).toBeGreaterThanOrEqual(99999);
     });
 
     it('has monospace font', () => {
@@ -170,6 +171,7 @@ describe('PerformanceMonitor', () => {
 });
 
 describe('Profiled component', () => {
+
   beforeEach(() => {
     vi.clearAllMocks();
   });

@@ -133,7 +133,7 @@ describe("SeedPhraseInput", () => {
       fireEvent.click(screen.getByRole("button", { name: /Show seed phrase/i }));
 
       await waitFor(() => {
-        const updatedInputs = screen.getAllByRole("textbox");
+        const updatedInputs = screen.getAllByLabelText(/^Seed word \d+$/);
         expect(updatedInputs[0]).toHaveAttribute("type", "text");
       });
     });

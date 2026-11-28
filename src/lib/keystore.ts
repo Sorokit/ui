@@ -42,13 +42,18 @@ export interface KeystoreFile {
   ciphertext: string;
 }
 
-export class KeystoreError extends Error {
-  readonly code: "invalid-file" | "wrong-password" | "unsupported" | "no-crypto";
+export type KeystoreErrorCode =
+  | "invalid-file"
+  | "wrong-password"
+  | "unsupported"
+  | "no-crypto";
 
-  constructor(
-    message: string,
-    code: "invalid-file" | "wrong-password" | "unsupported" | "no-crypto",
-  ) {
+export class KeystoreError extends Error {
+  // Assigned in the constructor body rather than declared as a parameter
+  // property: `erasableSyntaxOnly` rejects that non-erasable syntax.
+  readonly code: KeystoreErrorCode;
+
+  constructor(message: string, code: KeystoreErrorCode) {
     super(message);
     this.name = "KeystoreError";
     this.code = code;

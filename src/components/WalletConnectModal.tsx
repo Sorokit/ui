@@ -177,6 +177,8 @@ export function WalletConnectModal({
     clearError();
   }, [open, clearError]);
 
+  // Extension detection runs when the modal opens (not during render), so a
+  // wallet that injects itself after the React tree mounted is still picked up.
   useEffect(() => {
     if (!open || typeof window === "undefined") return;
     let active = true;
