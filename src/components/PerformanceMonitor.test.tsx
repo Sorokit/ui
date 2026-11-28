@@ -3,23 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PerformanceMonitor, Profiled } from './PerformanceMonitor';
 
-// The metrics snapshot must keep a stable identity: useSyncExternalStore
-// re-renders whenever getMetrics returns a new array, so a fresh `[]` per call
-// loops forever.
-const h = vi.hoisted(() => {
-  const metrics: unknown[] = [];
-  return {
-    metrics,
-    getMetrics: vi.fn(() => metrics),
-    recordRender: vi.fn(),
-    subscribeMetrics: vi.fn(() => () => {}),
-  };
-});
-
+// Mock the performance module
+const EMPTY_METRICS = vi.hoisted(() => [] as never[]);
 vi.mock('../lib/performance', () => ({
-  getMetrics: h.getMetrics,
-  recordRender: h.recordRender,
-  subscribeMetrics: h.subscribeMetrics,
+  getMetrics: vi.fn(() => EMPTY_METRICS),
+  recordRender: vi.fn(),
+  subscribeMetrics: vi.fn(() => () => {}),
 }));
 
 describe('PerformanceMonitor', () => {

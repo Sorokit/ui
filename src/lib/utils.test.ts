@@ -12,6 +12,7 @@ import {
   truncateToUtf8ByteLength,
   utf8ByteLength,
   validateStellarAddress,
+  xlmToStroops,
 } from "./utils";
 
 describe("truncateAddress", () => {
@@ -91,25 +92,26 @@ describe("validateStellarAddress (#535)", () => {
   const VALID_ADDRESS =
     "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ";
 
-  it("accepts a real, checksum-valid Stellar address", () => {
-    expect(validateStellarAddress(VALID_ADDRESS)).toBe(true);
-  });
-
-  it("trims surrounding whitespace before validating", () => {
-    expect(validateStellarAddress(`  ${VALID_ADDRESS}  `)).toBe(true);
-  });
-
-  it("rejects a single mutated character even though length and charset still match", () => {
-    // Second character changed (C -> D): still 56 chars, still valid
-    // base32 alphabet, starts with G — a format-only regex check would
-    // accept this. The checksum must not.
-    const mutated = "GDEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ";
-    expect(validateStellarAddress(mutated)).toBe(false);
-  });
-
-  it("rejects a mutated character near the end of the payload", () => {
-    const mutated = "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JA";
-    expect(validateStellarAddress(mutated)).toBe(false);
+  it.each([
+    ["valid address", VALID_ADDRESS, true],
+    [
+      "invalid checksum",
+      "GDEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ",
+      false,
+    ],
+    [
+      "truncated address",
+      VALID_ADDRESS.slice(0, -1),
+      false,
+    ],
+    ["leading and trailing spaces", `  ${VALID_ADDRESS}  `, false],
+    [
+      "spaces inside address",
+      `${VALID_ADDRESS.slice(0, 20)} ${VALID_ADDRESS.slice(20)}`,
+      false,
+    ],
+  ])("validates %s", (_description, address, expected) => {
+    expect(validateStellarAddress(address)).toBe(expected);
   });
 
   it("rejects strings not starting with G", () => {
@@ -282,7 +284,7 @@ describe("validateStellarAddress — muxed accounts (#956)", () => {
     expect(MUXED_ID_0).toHaveLength(69);
     expect(validateStellarAddress(MUXED_ID_0)).toBe(true);
     expect(validateStellarAddress(MUXED_ID_2_63)).toBe(true);
-    expect(validateStellarAddress(`  ${MUXED_ID_0}  `)).toBe(true);
+    expect(validateStellarAddress(`  ${MUXED_ID_0}  `)).toBe(false);
   });
 
   it("still accepts standard G-addresses", () => {
@@ -440,5 +442,24 @@ describe("safeFormat edge cases (#1068)", () => {
   it("still falls back to 0.00 for blank and non-numeric input", () => {
     expect(safeFormat("")).toBe("0.00");
     expect(safeFormat("not-a-number")).toBe("0.00");
+  });
+});
+
+describe("xlmToStroops", () => {
+  it("converts whole and fractional XLM amounts to stroops", () => {
+    expect(xlmToStroops("1")).toBe("10000000");
+    expect(xlmToStroops("0.0000001")).toBe("1");
+    expect(xlmToStroops("100.5")).toBe("1005000000");
+  });
+
+  it("keeps amounts beyond Number.MAX_SAFE_INTEGER exact", () => {
+    expect(xlmToStroops("9007199254740993")).toBe("90071992547409930000000");
+  });
+
+  it("rejects malformed, negative, and over-precise amounts", () => {
+    expect(xlmToStroops("-1")).toBeNull();
+    expect(xlmToStroops("1.12345678")).toBeNull();
+    expect(xlmToStroops("abc")).toBeNull();
+    expect(xlmToStroops("")).toBeNull();
   });
 });

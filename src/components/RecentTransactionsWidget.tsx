@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useSorokit } from "@/context/useSorokit";
-import type { Transaction } from "@/lib/client";
+import type { SorokitClient, Transaction } from "@/lib/client";
 import { cn, truncateAddress } from "@/lib/utils";
 
 const STROOPS_PER_XLM = 10_000_000;
@@ -37,17 +37,6 @@ function formatTxDate(iso: string): string {
     hour: "2-digit",
     minute: "2-digit",
   }).format(d);
-}
-
-/** The slice of the Sorokit client this widget reads, so the effect stays typed. */
-interface HistoryClient {
-  transaction?: {
-    getHistory?: (
-      address: string,
-      page: number,
-      limit: number,
-    ) => Promise<{ data?: Transaction[] }>;
-  };
 }
 
 export interface RecentTransactionsWidgetProps {
@@ -87,9 +76,9 @@ export function RecentTransactionsWidget({
       return;
     }
 
-    let client: HistoryClient;
+    let client: SorokitClient;
     try {
-      client = sorokit.client as unknown as HistoryClient;
+      client = sorokit.client;
     } catch {
       return;
     }

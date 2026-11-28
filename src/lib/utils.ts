@@ -217,11 +217,13 @@ export function isMuxedAccount(address: string): boolean {
  * in stellar/js-stellar-base.
  */
 export function validateStellarAddress(address: string): boolean {
-  const trimmed = address.trim();
-  if (/^G[A-Z2-7]{55}$/.test(trimmed)) {
-    return decodeStrKey(trimmed, STRKEY_VERSION_ED25519_PUBLIC_KEY, 32) !== null;
+  if (/^G[A-Z2-7]{55}$/.test(address)) {
+    return decodeStrKey(address, STRKEY_VERSION_ED25519_PUBLIC_KEY, 32) !== null;
   }
-  return isMuxedAccount(trimmed);
+  if (/^M[A-Z2-7]{68}$/.test(address)) {
+    return isMuxedAccount(address);
+  }
+  return false;
 }
 
 /** Decimal places of XLM and of most Stellar classic assets. */
@@ -271,6 +273,27 @@ export function formatTokenAmount(
 export function toXLM(stroops: string): string {
   const match = /^\s*([+-]?\d+)/.exec(stroops);
   return (match && formatTokenAmount(match[1])) ?? (0).toFixed(7);
+}
+
+/**
+ * Convert a decimal XLM amount string to an integer stroop string, losslessly.
+ *
+ * Returns `null` for negative values, malformed input, or amounts with more
+ * fractional digits than the asset supports. BigInt keeps large payments past
+ * `Number.MAX_SAFE_INTEGER` exact, which matters when comparing a payment
+ * against a hardware-wallet confirmation threshold.
+ */
+export function xlmToStroops(
+  amount: string,
+  decimals: number = STELLAR_DECIMALS,
+): string | null {
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(amount.trim());
+  if (!match) return null;
+  const fraction = match[2] ?? "";
+  if (fraction.length > decimals) return null;
+  const scale = 10n ** BigInt(decimals);
+  const fractionalStroops = BigInt(fraction.padEnd(decimals, "0") || "0");
+  return (BigInt(match[1]) * scale + fractionalStroops).toString();
 }
 
 /**
