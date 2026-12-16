@@ -437,6 +437,19 @@ describe("NFTCard — IPFS gateway resolution", () => {
     );
   });
 
+  it("falls back to public gateways when a gateway URL fails (#1310)", () => {
+    const original = `https://${CID_V1}.ipfs.w3s.link/cat.png`;
+    renderCard(original);
+    const img = screen.getByAltText("Cool Cat #1");
+    expect(img).toHaveAttribute("src", original);
+
+    fireEvent.error(img);
+    expect(screen.getByAltText("Cool Cat #1")).toHaveAttribute(
+      "src",
+      `https://ipfs.io/ipfs/${CID_V1}/cat.png`
+    );
+  });
+
   it("does not rewrite regular https image URLs", () => {
     renderCard("https://example.com/cat1.png");
     expect(screen.getByAltText("Cool Cat #1")).toHaveAttribute("src", "https://example.com/cat1.png");

@@ -5,7 +5,7 @@
 
 import {
   ArrowDataTransferHorizontalIcon,
-  Plant01Icon,
+  Coins01Icon,
   SentIcon,
   Wallet01Icon,
 } from "@hugeicons/core-free-icons";
@@ -30,7 +30,7 @@ export const QUICK_ACTIONS: {
   { id: "send", label: "Send", section: "transactions", icon: SentIcon },
   { id: "receive", label: "Receive", section: "wallet", icon: Wallet01Icon },
   { id: "swap", label: "Swap", section: "soroban", icon: ArrowDataTransferHorizontalIcon },
-  { id: "stake", label: "Stake", section: "farming", icon: Plant01Icon },
+  { id: "stake", label: "Stake", section: "staking", icon: Coins01Icon },
 ];
 
 export interface DashboardOverviewProps {
