@@ -91,13 +91,14 @@ function compareValues(
   field: SortField,
   dir: SortDirection,
 ): number {
-  const aVal = a[field];
-  const bVal = b[field];
-  if (typeof aVal === "string" && typeof bVal === "string") {
-    return dir === "asc" ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
+  if (field === "createdAt") {
+    return dir === "asc"
+      ? a.createdAt.localeCompare(b.createdAt)
+      : b.createdAt.localeCompare(a.createdAt);
   }
-  const aNum = Number(aVal);
-  const bNum = Number(bVal);
+  // `feePaid` is a numeric string: compared as text, "1000" sorts below "200".
+  const aNum = Number(a[field]);
+  const bNum = Number(b[field]);
   return dir === "asc" ? aNum - bNum : bNum - aNum;
 }
 

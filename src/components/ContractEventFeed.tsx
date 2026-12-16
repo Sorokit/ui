@@ -28,6 +28,8 @@
  *   topic names (default: no topic filter)
  * @param props.maxValueLength - Character length before an event value gets a
  *   "Show more" toggle (default: 200)
+ * @param props.pageSize - Events shown per page, with Prev/Next controls
+ *   (default: every fetched event on a single page)
  *
  * @returns The rendered ContractEventFeed component
  *
@@ -44,6 +46,8 @@
 import {
   Activity01Icon,
   AlertCircleIcon,
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
   Copy01Icon,
   Refresh01Icon,
   Tick01Icon,
@@ -52,6 +56,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
 import { useSorokit } from "@/context/useSorokit";
 import { useIsVisible } from "@/hooks/useIsVisible";
 import type { ContractEvent } from "@/lib/client";
@@ -285,6 +290,11 @@ export interface ContractEventFeedProps {
    * consumers can page through historical event windows.
    */
   fromLedger?: number;
+  /**
+   * Events shown per page. Pages are cut from the events already fetched (see
+   * `limit`), after filtering. Omitted shows every event with no page controls.
+   */
+  pageSize?: number;
   className?: string;
 }
 
@@ -296,6 +306,7 @@ export function ContractEventFeed({
   filterTopics,
   maxValueLength = DEFAULT_MAX_VALUE_LENGTH,
   fromLedger,
+  pageSize,
   className,
 }: ContractEventFeedProps) {
   const { client, registerWatcher } = useSorokit();
@@ -322,6 +333,7 @@ export function ContractEventFeed({
   const [activeTypes, setActiveTypes] = useState<Set<string> | null>(
     filterTypes ? new Set(filterTypes) : null,
   );
+  const [page, setPage] = useState(1);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // Issue #442: generation counter for `load`. Bumped on every call and
   // whenever `contractId` changes, so a response that arrives after a newer
@@ -355,6 +367,7 @@ export function ContractEventFeed({
     const nextValidationError = validateContractId(contractId);
     setPrevContractId(contractId);
     setEvents([]);
+    setPage(1);
     setError(nextValidationError);
     setReconnecting(false);
     setLastUpdatedAt(null);
@@ -587,7 +600,24 @@ export function ContractEventFeed({
     return topicFilteredEvents.filter((e) => activeTypes.has(e.type));
   }, [topicFilteredEvents, activeTypes]);
 
+  // Clamped rather than stored, so a refresh or filter that leaves fewer pages
+  // shows the new last page instead of an empty one.
+  const eventsPerPage =
+    pageSize === undefined
+      ? Math.max(1, filteredEvents.length)
+      : Math.max(1, Math.floor(pageSize));
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredEvents.length / eventsPerPage),
+  );
+  const currentPage = Math.min(page, totalPages);
+  const pagedEvents = filteredEvents.slice(
+    (currentPage - 1) * eventsPerPage,
+    currentPage * eventsPerPage,
+  );
+
   function toggleType(type: string) {
+    setPage(1);
     setActiveTypes((prev) => {
       // Start from "all types currently available" the first time a filter is toggled.
       const base = prev ?? new Set(availableTypes);
@@ -775,16 +805,58 @@ export function ContractEventFeed({
           </p>
         </div>
       ) : (
-        <div aria-live="polite">
-          {filteredEvents.map((e) => (
-            <EventRow
-              key={e.id}
-              event={e}
-              maxValueLength={maxValueLength}
-              isNew={newEventIds.has(e.id)}
-            />
-          ))}
-        </div>
+        <>
+          <div aria-live="polite">
+            {pagedEvents.map((e) => (
+              <EventRow
+                key={e.id}
+                event={e}
+                maxValueLength={maxValueLength}
+                isNew={newEventIds.has(e.id)}
+              />
+            ))}
+          </div>
+          {totalPages > 1 && (
+            <nav
+              aria-label="Contract events pagination"
+              className="flex items-center justify-between px-5 py-3 border-t border-line"
+            >
+              <span className="text-[11px] text-ink-3">
+                Page {currentPage} of {totalPages}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage(currentPage - 1)}
+                >
+                  <HugeiconsIcon
+                    icon={ArrowLeft01Icon}
+                    size={12}
+                    color="currentColor"
+                    strokeWidth={2}
+                  />
+                  Prev
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setPage(currentPage + 1)}
+                >
+                  Next
+                  <HugeiconsIcon
+                    icon={ArrowRight01Icon}
+                    size={12}
+                    color="currentColor"
+                    strokeWidth={2}
+                  />
+                </Button>
+              </div>
+            </nav>
+          )}
+        </>
       )}
     </div>
   );
