@@ -25,6 +25,11 @@ const CID_V0 = /^Qm[1-9A-HJ-NP-Za-km-z]{44}$/;
 const CID_V1_BASE32 = /^b[a-z2-7]{58,}$/;
 const CID_V1_BASE36 = /^k[0-9a-z]{49,}$/;
 
+/** `https://<host>/ipfs/<cid>[/path]`, e.g. ipfs.io or a Pinata gateway. */
+const PATH_GATEWAY = /^https?:\/\/[^/?#]+\/ipfs\/(.+)$/i;
+/** `https://<cid>.ipfs.<host>[/path]`, e.g. dweb.link, w3s.link, nftstorage.link. */
+const SUBDOMAIN_GATEWAY = /^https?:\/\/([a-z0-9]+)\.ipfs\.[^/?#]+(.*)$/i;
+
 export interface IpfsPath {
   cid: string;
   /** Sub-path inside the CID's DAG, without a leading slash ("" when none). */
@@ -38,9 +43,12 @@ export function isValidCid(value: string): boolean {
 
 /**
  * Split an IPFS reference into its CID and nested file path. Accepts
- * `ipfs://<cid>[/path]`, the legacy `ipfs://ipfs/<cid>[/path]` form and
- * gateway URLs (`https://host/ipfs/<cid>[/path]`). Returns `null` for
- * anything else, including a malformed CID.
+ *
+ * - `ipfs://<cid>[/path]` and the legacy `ipfs://ipfs/<cid>[/path]` form
+ * - path gateways: `https://<host>/ipfs/<cid>[/path]`
+ * - subdomain gateways: `https://<cid>.ipfs.<host>[/path]`
+ *
+ * Returns `null` for anything else, including a malformed CID.
  */
 export function parseIpfsUri(uri: string): IpfsPath | null {
   const trimmed = uri.trim();
@@ -49,9 +57,11 @@ export function parseIpfsUri(uri: string): IpfsPath | null {
   if (trimmed.toLowerCase().startsWith("ipfs://")) {
     rest = trimmed.slice("ipfs://".length).replace(/^\/*ipfs\//i, "");
   } else {
-    const gatewayMatch = /^https?:\/\/[^/]+\/ipfs\/(.+)$/i.exec(trimmed);
-    if (!gatewayMatch) return null;
-    rest = gatewayMatch[1];
+    const pathMatch = PATH_GATEWAY.exec(trimmed);
+    const subdomainMatch = pathMatch ? null : SUBDOMAIN_GATEWAY.exec(trimmed);
+    if (pathMatch) rest = pathMatch[1];
+    else if (subdomainMatch) rest = `${subdomainMatch[1]}${subdomainMatch[2]}`;
+    else return null;
   }
 
   // Drop a query string or fragment; neither is part of the content path.
@@ -67,13 +77,15 @@ export function parseIpfsUri(uri: string): IpfsPath | null {
   return { cid, path };
 }
 
-/** CID path from an `ipfs://` URL, or null when the value is not an IPFS URL. */
+/**
+ * CID path from an `ipfs://` or gateway URL, or null when the value does not
+ * reference IPFS content.
+ */
 export function ipfsContentPath(url: string): string | null {
   const trimmed = url.trim();
-  if (!trimmed.toLowerCase().startsWith("ipfs://")) return null;
-
   const parsed = parseIpfsUri(trimmed);
   if (parsed) return parsed.path ? `${parsed.cid}/${parsed.path}` : parsed.cid;
+  if (!trimmed.toLowerCase().startsWith("ipfs://")) return null;
 
   // Not a recognisable CID — pass the raw path through so a gateway can still
   // try it rather than failing outright.
@@ -82,20 +94,31 @@ export function ipfsContentPath(url: string): string | null {
 }
 
 /**
- * Map an `ipfs://` URL onto a gateway. `gatewayIndex` walks
- * {@link IPFS_GATEWAYS} after a load failure. Other URLs are returned as-is.
+ * Every URL to try for an IPFS asset, in fallback order.
+ *
+ * An `ipfs://` URL maps onto each of {@link IPFS_GATEWAYS}. A gateway URL is
+ * tried as given first, since a private gateway may need its own host or query
+ * token, then falls back to the public gateways. Any other URL is the only
+ * candidate.
  */
-export function resolveIpfsUrl(url: string, gatewayIndex = 0): string {
+export function resolveIpfsUrls(url: string): string[] {
   const path = ipfsContentPath(url);
-  if (path === null) return url;
-  const index = Math.min(Math.max(gatewayIndex, 0), IPFS_GATEWAYS.length - 1);
-  return `${IPFS_GATEWAYS[index]}${path}`;
+  if (path === null) return [url];
+  const gatewayUrls = IPFS_GATEWAYS.map((gateway) => `${gateway}${path}`);
+
+  const original = url.trim();
+  if (original.toLowerCase().startsWith("ipfs://")) return gatewayUrls;
+  return [original, ...gatewayUrls.filter((candidate) => candidate !== original)];
 }
 
-/** Every gateway URL for an `ipfs://` URL, in fallback order. */
-export function resolveIpfsUrls(url: string): string[] {
-  if (ipfsContentPath(url) === null) return [url];
-  return IPFS_GATEWAYS.map((_, index) => resolveIpfsUrl(url, index));
+/**
+ * Resolve an IPFS reference to a fetchable URL. `attempt` walks
+ * {@link resolveIpfsUrls} after a load failure and is clamped to its range.
+ * Non-IPFS URLs are returned as-is.
+ */
+export function resolveIpfsUrl(url: string, attempt = 0): string {
+  const urls = resolveIpfsUrls(url);
+  return urls[Math.min(Math.max(attempt, 0), urls.length - 1)];
 }
 
 export interface FetchIpfsOptions {
