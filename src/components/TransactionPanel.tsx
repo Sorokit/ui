@@ -8,8 +8,10 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { useOptionalToast } from "@/context/ToastContext";
 import { useSorokit } from "@/context/useSorokit";
 import type { PaymentDraft } from "@/lib/payment-draft";
+import { logAuditEvent } from "@/lib/audit-log";
 import { type NetworkInfo, type TxResult } from "@/lib/client";
 import {
   cn,
@@ -18,6 +20,7 @@ import {
   truncateToUtf8ByteLength,
   utf8ByteLength,
   validateStellarAddress,
+  xlmToStroops,
 } from "@/lib/utils";
 
 import {
@@ -166,8 +169,10 @@ export function TransactionPanel({
     network,
     isLoadingAccount,
     isConnected,
+    isHardware,
     balances = [],
   } = useSorokit();
+  const toast = useOptionalToast();
   const [dest, setDest] = useState(defaultDestination);
   const [favorites, setFavorites] = useState(readFavoriteRecipients);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
@@ -327,6 +332,12 @@ export function TransactionPanel({
   // fee, while a payment in another asset only needs the fee reserved out of
   // the separate XLM balance.
   const isSendingXlm = selectedAsset === "XLM";
+  // Hardware-wallet high-value confirmation compares integer stroops so large
+  // payments never lose precision (#1153). Only native XLM amounts map
+  // directly to the stroop threshold; other assets are left to the caller.
+  const totalAmountStroops = isSendingXlm
+    ? (xlmToStroops(amount) ?? undefined)
+    : undefined;
   const spendableXlm = xlmBalanceNumber - estimatedFeeXlm;
   const hasSufficientBalance =
     !isNaN(parsedAmount) &&
@@ -473,6 +484,10 @@ export function TransactionPanel({
           );
         } else {
           successfulCount++;
+          logAuditEvent(
+            "send",
+            `${row.amount.trim()} ${row.asset} to ${row.destination.trim()}`,
+          );
           setMultiRows((prev) =>
             prev.map((r) =>
               r.id === row.id
@@ -564,6 +579,19 @@ export function TransactionPanel({
       setSentRecipient(dest.trim());
       setResult(data);
       setState("success");
+      toast?.success("Transaction sent", {
+        message: data?.hash ? `Hash: ${data.hash}` : undefined,
+        duration: 5000,
+      });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("sorokit:transaction-submitted", { detail: data }),
+        );
+      }
+      logAuditEvent(
+        "send",
+        `${amount.trim()} ${selectedAsset} to ${dest.trim()}`,
+      );
       onSuccess?.(data!);
       setDest("");
       setAmount("");
@@ -608,6 +636,7 @@ export function TransactionPanel({
         },
         sourceAccount: sourceAddress,
         sequenceNumber: account?.sequence,
+        totalAmountStroops,
       });
     } finally {
       setIsBuildingPreview(false);
@@ -701,6 +730,12 @@ export function TransactionPanel({
         });
         setScheduledTxs(updated);
         saveScheduledTransactions(updated);
+        if (!err) {
+          logAuditEvent(
+            "send",
+            `${target.amount} ${target.asset} to ${target.destination}`,
+          );
+        }
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("sorokit:scheduled-tx-updated"));
         }
@@ -1671,6 +1706,7 @@ export function TransactionPanel({
         open={preview !== null}
         transaction={preview}
         isSigning={state === "loading"}
+        isHardwareWallet={isHardware}
         onCancel={() => setPreview(null)}
         onConfirm={() => void submitTransaction()}
       />
