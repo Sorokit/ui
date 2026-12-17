@@ -775,4 +775,113 @@ describe("ClaimableBalanceCard", () => {
       expect(screen.getByRole("button", { name: "Claim" })).toBeDisabled();
     });
   });
+
+  // Issue #1299: explicit claim action, mocked tx submission, success & failure flows.
+  describe("claim action (issue #1299)", () => {
+    it("invokes tx submission with the balance id and shows loading state while in flight", async () => {
+      let resolveTx: ((value: unknown) => void) | undefined;
+      const claimBalance = vi.fn().mockReturnValue(
+        new Promise((resolve) => {
+          resolveTx = resolve;
+        }),
+      );
+      mockConnected({
+        getClaimableBalances: vi.fn().mockResolvedValue({
+          data: [balance({ id: "cb-tx-1", amount: "42.5" })],
+          error: null,
+        }),
+        claimBalance,
+      });
+
+      render(<ClaimableBalanceCard />);
+      expect(await screen.findByText("42.50")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Claim" }));
+
+      expect(claimBalance).toHaveBeenCalledTimes(1);
+      expect(claimBalance).toHaveBeenCalledWith("cb-tx-1");
+      expect(screen.getByRole("button", { name: "Loading" })).toBeDisabled();
+
+      await act(async () => {
+        resolveTx?.({ data: { hash: "tx-hash-42" }, error: null });
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByText("42.50")).not.toBeInTheDocument();
+      });
+    });
+
+    it("handles claim tx submission success by removing the balance and triggering refresh", async () => {
+      const getClaimableBalances = vi
+        .fn()
+        .mockResolvedValueOnce({
+          data: [balance({ id: "cb-success", amount: "125.0" })],
+          error: null,
+        })
+        .mockResolvedValueOnce({
+          data: [],
+          error: null,
+        });
+      const claimBalance = vi.fn().mockResolvedValue({
+        data: { hash: "tx-success-hash" },
+        error: null,
+      });
+      mockConnected({ getClaimableBalances, claimBalance });
+
+      render(<ClaimableBalanceCard />);
+      expect(await screen.findByText("125.00")).toBeInTheDocument();
+      expect(screen.getByText("1 pending")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Claim" }));
+
+      await waitFor(() => {
+        expect(screen.queryByText("125.00")).not.toBeInTheDocument();
+      });
+      expect(claimBalance).toHaveBeenCalledWith("cb-success");
+      expect(await screen.findByText(/no claimable balances/i)).toBeInTheDocument();
+      await waitFor(() => {
+        expect(getClaimableBalances).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it("handles claim tx submission failure by showing error alert and preserving the row", async () => {
+      const claimBalance = vi.fn().mockResolvedValue({
+        data: null,
+        error: "Transaction submission failed",
+      });
+      mockConnected({
+        getClaimableBalances: vi.fn().mockResolvedValue({
+          data: [balance({ id: "cb-fail-tx", amount: "75.0" })],
+          error: null,
+        }),
+        claimBalance,
+      });
+
+      render(<ClaimableBalanceCard />);
+      expect(await screen.findByText("75.00")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Claim" }));
+
+      const alert = await screen.findByTestId("claim-error-cb-fail-tx");
+      expect(alert).toHaveAttribute("role", "alert");
+      expect(alert).toHaveTextContent("Transaction submission failed");
+      expect(screen.getByText("75.00")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Claim" })).toBeEnabled();
+    });
+
+    it("surfaces an error when claiming without an available wallet client", async () => {
+      vi.mocked(useSorokit).mockReturnValue({
+        address: "GABC123",
+        isConnected: true,
+        client: null,
+      } as unknown as ReturnType<typeof useSorokit>);
+
+      render(<BalanceRow cb={balance({ id: "cb-no-client", amount: "10.0" })} />);
+      fireEvent.click(screen.getByRole("button", { name: "Claim" }));
+
+      const alert = await screen.findByTestId("claim-error-cb-no-client");
+      expect(alert).toHaveAttribute("role", "alert");
+      expect(alert).toHaveTextContent("Wallet client unavailable");
+    });
+  });
 });
