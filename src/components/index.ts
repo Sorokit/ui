@@ -389,3 +389,11 @@ export {
   isBiometricSupported,
   registerBiometric,
 } from "../lib/biometric";
+
+// Forms, gas input and navigation (#1286, #1287, #1288)
+export type { GasInputFieldProps, GasValidationResult, GasValidationStatus } from "./GasInputField";
+export { GasInputField, HIGH_GAS_WARNING_RATIO, validateGas } from "./GasInputField";
+export type { HeaderNavigationProps, HeaderNavItem } from "./HeaderNavigation";
+export { findActiveNavIndex, HeaderNavigation, isNavItemActive } from "./HeaderNavigation";
+export type { FormContextValue, FormFieldProps, FormProps, FormValues } from "./ui/FormField";
+export { Form, FormField, useFormContext } from "./ui/FormField";
