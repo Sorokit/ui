@@ -323,7 +323,10 @@ function filterGroupsByStatus(
 export function ActivityTimeline({ className }: { className?: string }) {
   const { address, isConnected, network, client } = useSorokit();
   const [groups, setGroups] = useState<TimelineGroup[]>([]);
-  const [loading, setLoading] = useState(false);
+  // Start in the loading state when a fetch is about to run, so the empty
+  // state never flashes (and can't be mistaken for loaded data) during the
+  // tick before the deferred fetch begins (#1292).
+  const [loading, setLoading] = useState(() => Boolean(address && client));
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);

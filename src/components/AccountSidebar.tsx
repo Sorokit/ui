@@ -96,6 +96,9 @@ export function AccountSidebar({
   const [biometricError, setBiometricError] = useState(false);
   const [recentTxs, setRecentTxs] = useState<Transaction[]>([]);
   const [txLoading, setTxLoading] = useState(false);
+  const [txError, setTxError] = useState<string | null>(null);
+  // Bumped by the Retry button to re-run the recent-transactions effect.
+  const [txReloadKey, setTxReloadKey] = useState(0);
   const [activeBalanceIndex, setActiveBalanceIndex] = useState(0);
   const balanceItemRefs = useRef<(HTMLDivElement | null)[]>([]);
 
@@ -112,11 +115,24 @@ export function AccountSidebar({
     let active = true;
     const timerId = window.setTimeout(() => {
       setTxLoading(true);
+      setTxError(null);
       client
         .transaction.getHistory(address, 1, RECENT_TX_LIMIT)
-        .then(({ data }) => {
+        .then(({ data, error }) => {
           if (!active) return;
+          if (error) {
+            setTxError(error);
+            return;
+          }
           setRecentTxs(data ?? []);
+        })
+        .catch((err: unknown) => {
+          if (!active) return;
+          setTxError(
+            err instanceof Error && err.message
+              ? err.message
+              : "Failed to load recent transactions",
+          );
         })
         .finally(() => {
           if (active) setTxLoading(false);
@@ -126,7 +142,7 @@ export function AccountSidebar({
       active = false;
       window.clearTimeout(timerId);
     };
-  }, [open, address, client]);
+  }, [open, address, client, txReloadKey]);
 
   // Poll account/balance data while the sidebar is open.
   useEffect(() => {
@@ -336,7 +352,24 @@ export function AccountSidebar({
                   <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-4 mb-2">
                     Recent Activity
                   </p>
-                  {txLoading && recentTxs.length === 0 ? (
+                  {txError && !txLoading ? (
+                    <div
+                      role="alert"
+                      className="flex flex-col items-start gap-2 rounded-lg border border-error-dim-strong bg-error-dim px-3 py-2"
+                    >
+                      <p className="text-[12px] font-medium text-red">
+                        Couldn&apos;t load recent transactions
+                      </p>
+                      <p className="text-[11px] text-ink-3">{txError}</p>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setTxReloadKey((k) => k + 1)}
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                  ) : txLoading && recentTxs.length === 0 ? (
                     <div className="flex flex-col gap-2">
                       {[1, 2, 3].map((i) => (
                         <div key={i} className="h-10 rounded-lg bg-surface-2 animate-pulse" />
