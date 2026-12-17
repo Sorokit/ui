@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  allocatePercentages,
   calculateMonthlySpending,
   type CategoryRule,
   computeBudgetBreakdown,
@@ -373,5 +374,172 @@ describe("convertXlmToUsd", () => {
     expect(convertXlmToUsd(Number.NaN, 0.12)).toBe(0);
     expect(convertXlmToUsd(-5, 0.12)).toBe(0);
     expect(convertXlmToUsd(10, -1)).toBe(0);
+  });
+
+  it("avoids IEEE-754 half-way rounding errors (issue #1309)", () => {
+    // Native Math.round(1.005 * 100) / 100 produces 1.00 due to 100.49999999999999
+    expect(convertXlmToUsd(1.005, 1)).toBe(1.01);
+    expect(convertXlmToUsd(35.855, 1)).toBe(35.86);
+    expect(convertXlmToUsd(0.1, 0.2)).toBe(0.02);
+  });
+});
+
+// ─── Decimal precision & exact 100% allocations (issue #1309) ───────────────
+
+describe("allocatePercentages (issue #1309)", () => {
+  it("returns an empty array for empty input and zeros for all-zero input", () => {
+    expect(allocatePercentages([])).toEqual([]);
+    expect(allocatePercentages([0, 0, 0])).toEqual([0, 0, 0]);
+  });
+
+  it("allocates 3 equal shares summing to exactly 100% instead of 99.99%", () => {
+    const pcts = allocatePercentages([100, 100, 100], 2);
+    expect(pcts).toEqual([33.34, 33.33, 33.33]);
+    const sum = Math.round(pcts.reduce((acc, p) => acc + p, 0) * 100) / 100;
+    expect(sum).toBe(100);
+  });
+
+  it("guarantees exact 100% sum across tricky denominators (3, 6, 7, 9, 11, uneven)", () => {
+    const cases = [
+      [1, 1, 1],
+      [1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 2, 3, 4, 5, 6, 7],
+      [0.1, 0.2, 0.3],
+      [33.33, 33.33, 33.33],
+      [19.99, 29.99, 49.99, 0.03],
+    ];
+
+    for (const amounts of cases) {
+      for (const precision of [0, 1, 2]) {
+        const pcts = allocatePercentages(amounts, precision);
+        const factor = 10 ** precision;
+        const scaledSum = pcts.reduce((acc, p) => acc + Math.round(p * factor), 0);
+        expect(scaledSum).toBe(100 * factor);
+      }
+    }
+  });
+});
+
+describe("computeBudgetBreakdown decimal accuracy (issue #1309)", () => {
+  it("ensures 3 equal categories sum to exactly 100% (no 99.99% off-by-one)", () => {
+    const equalTxs: Transaction[] = [
+      {
+        hash: "eq-1",
+        ledger: 1,
+        createdAt: "2026-01-01T00:00:00Z",
+        successful: true,
+        operationCount: 1,
+        feePaid: "100",
+        type: "Payment",
+      },
+      {
+        hash: "eq-2",
+        ledger: 2,
+        createdAt: "2026-01-02T00:00:00Z",
+        successful: true,
+        operationCount: 1,
+        feePaid: "100",
+        type: "Swap",
+      },
+      {
+        hash: "eq-3",
+        ledger: 3,
+        createdAt: "2026-01-03T00:00:00Z",
+        successful: true,
+        operationCount: 1,
+        feePaid: "100",
+        type: "Stake",
+      },
+    ];
+
+    const breakdown = computeBudgetBreakdown(equalTxs);
+    const pctSum =
+      Math.round(
+        breakdown.categories.reduce((sum, c) => sum + (c.percentage ?? 0), 0) * 100,
+      ) / 100;
+    expect(pctSum).toBe(100);
+    expect(breakdown.categories.map((c) => c.percentage)).toEqual([33.34, 33.33, 33.33]);
+  });
+
+  it("accumulates decimal fees without IEEE-754 floating-point drift (0.1 + 0.2 === 0.3)", () => {
+    const decimalTxs: Transaction[] = [
+      {
+        hash: "dec-1",
+        ledger: 1,
+        createdAt: "2026-01-01T00:00:00Z",
+        successful: true,
+        operationCount: 1,
+        feePaid: "0.1",
+        type: "Payment",
+      },
+      {
+        hash: "dec-2",
+        ledger: 2,
+        createdAt: "2026-01-02T00:00:00Z",
+        successful: true,
+        operationCount: 1,
+        feePaid: "0.2",
+        type: "Payment",
+      },
+    ];
+
+    const breakdown = computeBudgetBreakdown(decimalTxs);
+    expect(breakdown.total).toBe(0.3);
+    expect(breakdown.categories[0].amount).toBe(0.3);
+    expect(breakdown.categories[0].percentage).toBe(100);
+  });
+
+  it("preserves exact amount sum in splitCategories for decimal single large transactions", () => {
+    const singleDecimalTx: Transaction[] = [
+      {
+        hash: "dec-large",
+        ledger: 1,
+        createdAt: "2026-01-01T00:00:00Z",
+        successful: true,
+        operationCount: 1,
+        feePaid: "0.1",
+        type: "Payment",
+      },
+    ];
+
+    const breakdown = computeBudgetBreakdown(singleDecimalTx);
+    expect(breakdown.splitCategories).toBeDefined();
+    const splitAmountSum =
+      Math.round(
+        breakdown.splitCategories!.reduce((sum, s) => sum + s.amount, 0) * 100,
+      ) / 100;
+    expect(splitAmountSum).toBe(0.1);
+  });
+
+  it("computes exact decimal sums in calculateMonthlySpending (0.1 + 0.2 === 0.3)", () => {
+    const result = calculateMonthlySpending(
+      [
+        {
+          hash: "m-1",
+          ledger: 1,
+          createdAt: "2026-01-15T00:00:00Z",
+          successful: true,
+          operationCount: 1,
+          feePaid: "1000000", // 0.1 XLM
+          memo: "lunch",
+        },
+        {
+          hash: "m-2",
+          ledger: 2,
+          createdAt: "2026-01-16T00:00:00Z",
+          successful: true,
+          operationCount: 1,
+          feePaid: "2000000", // 0.2 XLM
+          memo: "dinner",
+        },
+      ],
+      "2026-01",
+      [{ name: "Food", keywords: ["lunch", "dinner"] }],
+    );
+
+    expect(result.categories[0].amount).toBe(0.3);
+    expect(result.total).toBe(0.3);
   });
 });
