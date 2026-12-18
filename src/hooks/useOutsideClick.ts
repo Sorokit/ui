@@ -1,19 +1,47 @@
-import { useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
+
+/**
+ * Target boundary accepted by `useOutsideClick`:
+ * - a DOM element directly (`T`)
+ * - a React ref object (`RefObject<T | null>`) whose `.current` may change dynamically
+ * - `null` while the target is unmounted
+ */
+export type OutsideClickTarget<T extends HTMLElement = HTMLElement> =
+  | T
+  | RefObject<T | null>
+  | null;
+
+function resolveTargetElement<T extends HTMLElement>(
+  target: OutsideClickTarget<T> | undefined,
+  internalRef: RefObject<T | null>,
+): T | null {
+  if (target === undefined) {
+    return internalRef.current;
+  }
+  if (target === null) {
+    return null;
+  }
+  if ("current" in target) {
+    return target.current;
+  }
+  return target;
+}
 
 /**
  * Hook that calls a handler when a click or touch event occurs outside of the referenced element.
  * Listens to `pointerdown`, `touchstart`, and `mousedown` to ensure full compatibility with touch devices (iOS Safari).
  *
  * The target can either be the returned ref (assigned via `ref={ref}` or
- * `ref.current = node`) or passed explicitly as the third argument. Pass the
- * element explicitly when it is conditionally mounted: the listeners are
- * rebound whenever `target` changes, so a surface that mounts a different
- * popover/panel later still gets the correct "outside" boundary.
+ * `ref.current = node`) or passed explicitly as the third argument (either a
+ * DOM element or a `RefObject` whose `.current` may change dynamically).
+ * Listeners are rebound whenever `enabled` or `target` changes, and the active
+ * DOM node is resolved dynamically on each event so swapped or conditionally
+ * remounted refs never stay stale.
  */
 export function useOutsideClick<T extends HTMLElement = HTMLElement>(
   handler: (event: Event) => void,
   enabled: boolean = true,
-  target?: T | null,
+  target?: OutsideClickTarget<T>,
 ) {
   const ref = useRef<T>(null);
   const handlerRef = useRef(handler);
@@ -24,7 +52,7 @@ export function useOutsideClick<T extends HTMLElement = HTMLElement>(
 
   useEffect(() => {
     const listener = (event: MouseEvent | TouchEvent | PointerEvent) => {
-      const el = target ?? ref.current;
+      const el = resolveTargetElement(target, ref);
       if (!el || el.contains(event.target as Node)) {
         return;
       }
@@ -42,14 +70,14 @@ export function useOutsideClick<T extends HTMLElement = HTMLElement>(
       document.addEventListener("mousedown", listener, options);
     }
 
-    // Always return a cleanup so that toggling `enabled` back to false (or
-    // unmounting) cannot leave a dangling document-level listener behind.
+    // Always return a cleanup so that toggling `enabled` back to false,
+    // swapping `target`, or unmounting cannot leave a dangling listener behind.
     return () => {
       document.removeEventListener("pointerdown", listener, options);
       document.removeEventListener("touchstart", listener, options);
       document.removeEventListener("mousedown", listener, options);
     };
-  }, [enabled, target]);
+  }, [enabled, target, ref]);
 
   return ref;
 }

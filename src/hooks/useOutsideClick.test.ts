@@ -213,4 +213,143 @@ describe("useOutsideClick", () => {
     fireEvent.mouseDown(outsideNode);
     expect(handler).toHaveBeenCalledTimes(1);
   });
+
+  describe("dynamic refs (#1306)", () => {
+    it("updates click detection when an external RefObject is swapped", () => {
+      const handler = vi.fn();
+      const first = document.createElement("div");
+      const second = document.createElement("div");
+      document.body.appendChild(first);
+      document.body.appendChild(second);
+
+      const refA = { current: first };
+      const refB = { current: second };
+
+      const { rerender, unmount } = renderHook(
+        ({ activeRef }) => useOutsideClick<HTMLDivElement>(handler, true, activeRef),
+        { initialProps: { activeRef: refA } },
+      );
+
+      // Inside refA: ignored
+      fireEvent.mouseDown(first);
+      expect(handler).not.toHaveBeenCalled();
+
+      // Outside refA: fires
+      fireEvent.mouseDown(second);
+      expect(handler).toHaveBeenCalledTimes(1);
+
+      // Swap to refB
+      rerender({ activeRef: refB });
+
+      // Old refA element is now outside -> fires
+      fireEvent.mouseDown(first);
+      expect(handler).toHaveBeenCalledTimes(2);
+
+      // New refB element is inside -> ignored
+      fireEvent.mouseDown(second);
+      expect(handler).toHaveBeenCalledTimes(2);
+
+      unmount();
+      first.remove();
+      second.remove();
+    });
+
+    it("tracks dynamic .current mutations on an external RefObject without stale refs", () => {
+      const handler = vi.fn();
+      const first = document.createElement("div");
+      const second = document.createElement("div");
+      const outside = document.createElement("div");
+      document.body.appendChild(first);
+      document.body.appendChild(second);
+      document.body.appendChild(outside);
+
+      const dynamicRef: { current: HTMLDivElement | null } = { current: first };
+
+      const { unmount } = renderHook(() =>
+        useOutsideClick<HTMLDivElement>(handler, true, dynamicRef),
+      );
+
+      fireEvent.mouseDown(first);
+      expect(handler).not.toHaveBeenCalled();
+
+      // Reassign .current to a new DOM node (e.g. conditional remount)
+      dynamicRef.current = second;
+
+      fireEvent.mouseDown(first);
+      expect(handler).toHaveBeenCalledTimes(1);
+
+      fireEvent.mouseDown(second);
+      expect(handler).toHaveBeenCalledTimes(1);
+
+      // Clear .current while unmounted -> should not fire
+      dynamicRef.current = null;
+      fireEvent.mouseDown(outside);
+      expect(handler).toHaveBeenCalledTimes(1);
+
+      unmount();
+      first.remove();
+      second.remove();
+      outside.remove();
+    });
+
+    it("updates click detection when the returned ref.current is reassigned", () => {
+      const handler = vi.fn();
+      const first = document.createElement("div");
+      const second = document.createElement("div");
+      document.body.appendChild(first);
+      document.body.appendChild(second);
+
+      const { result, unmount } = renderHook(() =>
+        useOutsideClick<HTMLDivElement>(handler),
+      );
+
+      result.current.current = first;
+      fireEvent.mouseDown(first);
+      expect(handler).not.toHaveBeenCalled();
+
+      // Swap the returned ref's element
+      result.current.current = second;
+      fireEvent.mouseDown(first);
+      expect(handler).toHaveBeenCalledTimes(1);
+
+      fireEvent.mouseDown(second);
+      expect(handler).toHaveBeenCalledTimes(1);
+
+      unmount();
+      first.remove();
+      second.remove();
+    });
+
+    it("cleans up previous listeners with no memory leaks across repeated ref swaps", () => {
+      vi.restoreAllMocks();
+      const addSpy = vi.spyOn(document, "addEventListener");
+      const removeSpy = vi.spyOn(document, "removeEventListener");
+
+      const el1 = document.createElement("div");
+      const el2 = document.createElement("div");
+      const el3 = document.createElement("div");
+      const ref1 = { current: el1 };
+      const ref2 = { current: el2 };
+      const ref3 = { current: el3 };
+
+      const { rerender, unmount } = renderHook(
+        ({ activeRef }) => useOutsideClick<HTMLDivElement>(vi.fn(), true, activeRef),
+        { initialProps: { activeRef: ref1 } },
+      );
+
+      rerender({ activeRef: ref2 });
+      rerender({ activeRef: ref3 });
+      unmount();
+
+      const eventTypes = new Set(["pointerdown", "touchstart", "mousedown"]);
+      const addedCount = addSpy.mock.calls.filter(([type]) => eventTypes.has(type)).length;
+      const removedCount = removeSpy.mock.calls.filter(([type]) => eventTypes.has(type)).length;
+
+      // 3 mounts/rebinds * 3 event types = 9 added, and all 9 cleaned up
+      expect(addedCount).toBe(9);
+      expect(removedCount).toBe(addedCount);
+
+      vi.restoreAllMocks();
+    });
+  });
 });

@@ -22,7 +22,38 @@ import type {
   TxResult,
   TxStatus,
 } from "./client";
-import { deterministicMock } from "./deterministic-mock";
+import { deterministicMock, DeterministicMockData } from "./deterministic-mock";
+
+function hashToSeed(input: string, baseSeed: number): number {
+  let hash = (2166136261 ^ (baseSeed >>> 0)) >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return (hash % 233279) + 1;
+}
+
+function normalizeSeed(seed?: number | string): number {
+  if (typeof seed === "number" && Number.isFinite(seed)) {
+    return (Math.abs(Math.trunc(seed)) % 233279) + 1;
+  }
+  if (typeof seed === "string" && seed.length > 0) {
+    return hashToSeed(seed, 12345);
+  }
+  return 12345;
+}
+
+function stableSerialize(value: unknown): string {
+  if (value === null || value === undefined) return String(value);
+  if (typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableSerialize(item)).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableSerialize(v)}`).join(",")}}`;
+}
 
 // Valid Stellar testnet address (56 chars: G + 55 uppercase alphanumeric)
 export const MOCK_ADDRESS =
@@ -256,6 +287,8 @@ export interface MockClientOptions {
   history?: Transaction[];
   account?: AccountData | null;
   claimableBalances?: ClaimableBalance[];
+  /** Optional seed (number or string) for deterministic, collision-free ID generation. */
+  seed?: number | string;
 }
 
 export function createMockClient(): SorokitClient;
@@ -286,6 +319,36 @@ export function createMockClient(
       error: `Unknown network: ${networkName}. Valid networks: ${validNetworks}`,
     };
   }
+
+  const hasCustomSeed = options.seed !== undefined;
+  const numericSeed = normalizeSeed(options.seed);
+  const idCache = new Map<string, string>();
+  const usedIds = new Set<string>();
+
+  const getDeterministicId = (cacheKey: string, length: number = 64): string => {
+    const fullKey = `${length}:${cacheKey}`;
+    const cached = idCache.get(fullKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const prng = new DeterministicMockData(hashToSeed(fullKey, numericSeed));
+    let candidate = prng.generateHex(length);
+    while (usedIds.has(candidate)) {
+      candidate = prng.generateHex(length);
+    }
+
+    idCache.set(fullKey, candidate);
+    usedIds.add(candidate);
+    return candidate;
+  };
+
+  const defaultHistory = hasCustomSeed
+    ? new DeterministicMockData(numericSeed).generateMockHistory(25)
+    : MOCK_HISTORY;
+  const defaultEvents = hasCustomSeed
+    ? new DeterministicMockData(numericSeed).generateMockEvents(3)
+    : MOCK_EVENTS;
 
   const customBalances = options.balances;
   const customHistory = options.history;
@@ -341,7 +404,7 @@ export function createMockClient(
         }
         return {
           data: {
-            hash: deterministicMock.generateTransactionHash(),
+            hash: getDeterministicId(`account:claimBalance:${balanceId}`, 64),
             ledger: 12345,
             successful: true,
           },
@@ -351,7 +414,10 @@ export function createMockClient(
     },
     transaction: {
       submit: async (tx?: TransactionParams) => {
-        const hash = deterministicMock.generateTransactionHash();
+        const hash = getDeterministicId(
+          `transaction:submit:${stableSerialize(tx)}`,
+          64,
+        );
         if (tx) {
           submittedTxs.unshift({
             hash,
@@ -382,7 +448,7 @@ export function createMockClient(
         if (address === "GEMPTY") {
           return { data: [], error: null, total: 0 };
         }
-        const sourceHistory = [...submittedTxs, ...(customHistory ?? MOCK_HISTORY)];
+        const sourceHistory = [...submittedTxs, ...(customHistory ?? defaultHistory)];
         const total = sourceHistory.length;
         if (total === 0 || limit === 0) {
           return { data: [], error: null, total: 0 };
@@ -501,11 +567,14 @@ export function createMockClient(
       },
     },
     soroban: {
-      invokeContract: async (_params: InvokeParams) => ({
+      invokeContract: async (params: InvokeParams) => ({
         data: {
           success: true,
           result: { status: "ok", output: "mock-invoke-output" },
-          txHash: deterministicMock.generateTransactionHash(),
+          txHash: getDeterministicId(
+            `soroban:invokeContract:${stableSerialize(params)}`,
+            64,
+          ),
         },
         error: null,
         status: "success" as const,
@@ -522,8 +591,8 @@ export function createMockClient(
       ) => ({
         data:
           fromLedger !== undefined
-            ? MOCK_EVENTS.filter((e) => e.ledger >= fromLedger)
-            : MOCK_EVENTS,
+            ? defaultEvents.filter((e) => e.ledger >= fromLedger)
+            : defaultEvents,
         error: null,
       }),
     },
@@ -556,17 +625,20 @@ export function createMockClient(
     },
     nft: {
       getNfts: async (_address: string) => ({ data: [], error: null }),
-      sendNft: async () => ({
+      sendNft: async (...args: unknown[]) => ({
         data: {
-          hash: deterministicMock.generateTransactionHash(),
+          hash: getDeterministicId(`nft:sendNft:${stableSerialize(args)}`, 64),
           ledger: 12345,
           successful: true,
         },
         error: null,
       }),
-      listNftForSale: async () => ({
+      listNftForSale: async (...args: unknown[]) => ({
         data: {
-          hash: deterministicMock.generateTransactionHash(),
+          hash: getDeterministicId(
+            `nft:listNftForSale:${stableSerialize(args)}`,
+            64,
+          ),
           ledger: 12345,
           successful: true,
         },
@@ -636,27 +708,33 @@ export function createMockClient(
         data: MOCK_ALLOWANCES,
         error: null,
       }),
-      approveAllowance: async (_params: {
+      approveAllowance: async (params: {
         sourceAccount: string;
         asset: string;
         spender: string;
         amount: string;
       }) => ({
         data: {
-          hash: deterministicMock.generateTransactionHash(),
+          hash: getDeterministicId(
+            `allowance:approve:${stableSerialize(params)}`,
+            64,
+          ),
           ledger: 12345,
           successful: true,
         },
         error: null,
         status: "success" as const,
       }),
-      revokeAllowance: async (_params: {
+      revokeAllowance: async (params: {
         sourceAccount: string;
         asset: string;
         spender: string;
       }) => ({
         data: {
-          hash: deterministicMock.generateTransactionHash(),
+          hash: getDeterministicId(
+            `allowance:revoke:${stableSerialize(params)}`,
+            64,
+          ),
           ledger: 12345,
           successful: true,
         },
@@ -694,12 +772,16 @@ export function createMockClient(
             batchId: "",
           };
         }
-        const batchId = `batch-mock-${deterministicMock.generateHex(8)}`;
-        const entries: BatchEntryResult[] = params.entries.map((e) => ({
+        const batchKey = stableSerialize(params);
+        const batchId = `batch-mock-${getDeterministicId(`batch:submit:${batchKey}`, 8)}`;
+        const entries: BatchEntryResult[] = params.entries.map((e, index) => ({
           address: e.address,
           amount: e.amount,
           status: "confirmed" as const,
-          txHash: deterministicMock.generateTransactionHash(),
+          txHash: getDeterministicId(
+            `batch:entry:${batchId}:${index}:${e.address}:${e.amount}`,
+            64,
+          ),
           retryCount: 0,
         }));
         const batchResult: BatchResult = {

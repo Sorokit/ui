@@ -293,5 +293,115 @@ describe("mock-client", () => {
       expect(res.error).toContain("Batch not found");
     });
   });
+
+  describe("consistent seed-based ID generation (#1313)", () => {
+    it("returns identical IDs for repeated identical calls on the same client", async () => {
+      const { createMockClient, MOCK_ADDRESS } = await import("./mock-client");
+      const client = createMockClient({ seed: 42 });
+
+      const claim1 = await client.account.claimBalance("cb-consistent-1");
+      const claim2 = await client.account.claimBalance("cb-consistent-1");
+      expect(claim1.data?.hash).toBe(claim2.data?.hash);
+
+      const txParams = {
+        to: "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        amount: "25",
+        asset: "XLM",
+      };
+      const tx1 = await client.transaction.submit(txParams);
+      const tx2 = await client.transaction.submit(txParams);
+      expect(tx1.data?.hash).toBe(tx2.data?.hash);
+
+      const invokeParams = {
+        contractId: "C123",
+        method: "transfer",
+        args: ["hello"],
+        sourceAccount: MOCK_ADDRESS,
+      };
+      const inv1 = await client.soroban.invokeContract(invokeParams);
+      const inv2 = await client.soroban.invokeContract(invokeParams);
+      expect(inv1.data?.txHash).toBe(inv2.data?.txHash);
+
+      const batchParams = {
+        entries: [
+          { address: "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", amount: "10" },
+          { address: "GDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD", amount: "20" },
+        ],
+        sourceAccount: MOCK_ADDRESS,
+      };
+      const batch1 = await client.batch.submitBatch(batchParams);
+      const batch2 = await client.batch.submitBatch(batchParams);
+      expect(batch1.batchId).toBe(batch2.batchId);
+      expect(batch1.data?.entries.map((e) => e.txHash)).toEqual(
+        batch2.data?.entries.map((e) => e.txHash),
+      );
+    });
+
+    it("produces identical IDs across separate clients with the same numeric or string seed", async () => {
+      const { createMockClient } = await import("./mock-client");
+
+      const clientA = createMockClient({ seed: "test-suite-alpha" });
+      const clientB = createMockClient({ seed: "test-suite-alpha" });
+
+      const txA = await clientA.transaction.submit({
+        to: "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        amount: "100",
+        asset: "USDC",
+      });
+      const txB = await clientB.transaction.submit({
+        to: "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        amount: "100",
+        asset: "USDC",
+      });
+      expect(txA.data?.hash).toBe(txB.data?.hash);
+
+      const historyA = await clientA.transaction.getHistory("GADDR", 1, 5);
+      const historyB = await clientB.transaction.getHistory("GADDR", 1, 5);
+      expect(historyA.data?.map((t) => t.hash)).toEqual(
+        historyB.data?.map((t) => t.hash),
+      );
+    });
+
+    it("produces different IDs for different seeds", async () => {
+      const { createMockClient } = await import("./mock-client");
+
+      const clientA = createMockClient({ seed: 1001 });
+      const clientB = createMockClient({ seed: 2002 });
+
+      const resA = await clientA.account.claimBalance("cb-shared");
+      const resB = await clientB.account.claimBalance("cb-shared");
+
+      expect(resA.data?.hash).not.toBe(resB.data?.hash);
+    });
+
+    it("avoids ID collisions across many distinct calls", async () => {
+      const { createMockClient, MOCK_ADDRESS } = await import("./mock-client");
+      const client = createMockClient({ seed: 777 });
+
+      const hashes = new Set<string>();
+      const totalCalls = 100;
+
+      for (let i = 0; i < totalCalls; i++) {
+        const res = await client.account.claimBalance(`cb-unique-${i}`);
+        expect(res.data?.hash).toMatch(/^[0-9a-f]{64}$/);
+        hashes.add(res.data!.hash);
+      }
+
+      const batchRes = await client.batch.submitBatch({
+        entries: Array.from({ length: 20 }, (_, idx) => ({
+          address: `GADDR${idx}`,
+          amount: String(idx + 1),
+        })),
+        sourceAccount: MOCK_ADDRESS,
+      });
+
+      for (const entry of batchRes.data?.entries ?? []) {
+        expect(entry.txHash).toMatch(/^[0-9a-f]{64}$/);
+        hashes.add(entry.txHash!);
+      }
+
+      expect(hashes.size).toBe(totalCalls + 20);
+    });
+  });
 });
 
