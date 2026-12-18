@@ -22,7 +22,7 @@ import type {
   TxResult,
   TxStatus,
 } from "./client";
-import { DeterministicMockData, deterministicMock } from "./deterministic-mock";
+import { deterministicMock, DeterministicMockData } from "./deterministic-mock";
 
 function hashToSeed(input: string, baseSeed: number): number {
   let hash = (2166136261 ^ (baseSeed >>> 0)) >>> 0;
