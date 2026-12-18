@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { SkeletonCard } from "@/components/ui/Skeleton";
 import { useSorokit } from "@/context/useSorokit";
 import type { ClaimableBalance } from "@/lib/client";
-import { cn, safeFormat, truncateAddress } from "@/lib/utils";
+import { cn, formatBalance, truncateAddress } from "@/lib/utils";
 
 function isPredicateExpired(predicate: unknown, _currentTime: number): boolean {
   if (!predicate || typeof predicate !== "object") return false;
@@ -120,8 +120,8 @@ export function BalanceRow({
     <div className="flex items-center justify-between px-5 py-4 border-b border-line last:border-0 gap-4">
       <div className="flex flex-col gap-1.5 min-w-0">
         <div className="flex items-center gap-2">
-          <span className="text-[14px] font-semibold text-ink">
-            {safeFormat(cb.amount)}
+          <span className="text-[14px] font-mono font-semibold tabular-nums text-ink">
+            {formatBalance(cb.amount)}
           </span>
           <Badge variant="teal">{assetCode}</Badge>
           {expired && <Badge variant="error">Expired</Badge>}
@@ -190,7 +190,9 @@ export function BalanceRow({
               Confirm Claim
             </h4>
             <p className="text-[13px] text-ink-2 mb-4">
-              You are about to claim {safeFormat(cb.amount)} {assetCode}. This
+              You are about to claim{" "}
+              <span className="font-mono tabular-nums">{formatBalance(cb.amount)}</span>{" "}
+              {assetCode}. This
               action cannot be undone.
             </p>
             <div className="flex items-center justify-end gap-3">

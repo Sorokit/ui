@@ -184,6 +184,23 @@ export function BatchPaymentProcessor({ className, defaultAsset = "XLM" }: Batch
   const [reportFormat, setReportFormat] = useState<"csv" | "json">("csv");
   const [currentView, setCurrentView] = useState<"upload" | "results" | "progress">("upload");
   const pollRef = useRef<number | null>(null);
+  const entryRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const errorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (fileErrors.length === 0) return;
+
+    const firstRowMatch = fileErrors[0].match(/^Row (\d+):/);
+    const firstRowIndex = firstRowMatch ? Number(firstRowMatch[1]) - 2 : -1;
+    const target = firstRowIndex >= 0
+      ? entryRefs.current[firstRowIndex]
+      : errorRef.current;
+
+    if (!target) return;
+
+    target.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    target.focus();
+  }, [fileErrors, fileEntries]);
 
   const clearState = useCallback(() => {
     setFileEntries(null);
@@ -525,6 +542,9 @@ export function BatchPaymentProcessor({ className, defaultAsset = "XLM" }: Batch
                 {fileEntries.map((e, idx) => (
                   <div
                     key={idx}
+                    ref={(element) => { entryRefs.current[idx] = element; }}
+                    tabIndex={-1}
+                    data-testid={`batch-entry-${idx}`}
                     className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-surface-2 text-[12px]"
                   >
                     <span className="font-mono text-ink truncate">
@@ -541,10 +561,16 @@ export function BatchPaymentProcessor({ className, defaultAsset = "XLM" }: Batch
         )}
 
         {fileErrors.length > 0 && (
-          <div className="rounded-lg bg-error-dim border border-error-dim-strong p-3 flex flex-col gap-1.5" role="alert">
+          <div
+            ref={errorRef}
+            tabIndex={-1}
+            className="rounded-lg bg-error-dim border border-error-dim-strong p-3 flex flex-col gap-1.5"
+            role="alert"
+            aria-live="polite"
+          >
             <p className="text-[12px] font-semibold text-red">Validation Errors</p>
             {fileErrors.map((err, i) => (
-              <p key={i} className="text-[11px] text-red">
+              <p key={i} className="text-[11px] text-red" aria-live="polite">
                 {err}
               </p>
             ))}

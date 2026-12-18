@@ -40,6 +40,16 @@ describe("ClaimableBalanceCard", () => {
     } as ClaimableBalance;
   }
 
+  it("formats claimable balances with at most two decimal places without changing the raw amount", () => {
+    const cb = balance({ amount: "123.456789" });
+    mockConnected({ getClaimableBalances: vi.fn(), claimBalance: vi.fn() });
+
+    render(<BalanceRow cb={cb} />);
+
+    expect(screen.getByText("123.46")).toBeInTheDocument();
+    expect(cb.amount).toBe("123.456789");
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useRealTimers();
