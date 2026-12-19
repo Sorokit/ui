@@ -831,6 +831,28 @@ describe("BalanceList", () => {
       expect(badges).toHaveLength(1);
       expect(badges[0]).toHaveTextContent("XLM");
     });
+
+    it("keeps non-zero dust balances visible when zero balances are hidden (#1257)", () => {
+      const dustBalance = {
+        asset: "SPAM",
+        balance: "0.0000001",
+        assetType: "credit_alphanum4" as const,
+        assetCode: "SPAM",
+        assetIssuer: "GSPAMISSUER1111111111111111111111111111111",
+      };
+      vi.mocked(useSorokit).mockReturnValue({
+        balances: [mockXlmBalance, mockUsdtZeroBalance, dustBalance],
+        isLoadingAccount: false,
+        isConnected: true,
+      } as unknown as ReturnType<typeof useSorokit>);
+
+      render(<BalanceList />);
+      fireEvent.click(screen.getByTitle("Hide zero balances"));
+
+      expect(
+        screen.getAllByTestId("asset-badge").map((b) => b.textContent),
+      ).toEqual(["XLM", "SPAM"]);
+    });
   });
 
   describe("numeric sorting (issue #665)", () => {
