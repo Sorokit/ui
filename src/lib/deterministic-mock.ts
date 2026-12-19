@@ -98,3 +98,39 @@ export class DeterministicMockData {
 
 /** Singleton with a fixed seed for consistent test data across imports. */
 export const deterministicMock = new DeterministicMockData(12345);
+
+/**
+ * Standalone wrappers around `deterministicMock`'s methods, for consumers
+ * that want to import a single function rather than the class/singleton.
+ * These delegate to the shared singleton, so they share its seed state.
+ */
+
+/** @see DeterministicMockData.generateHex */
+export function generateHex(length: number = 64): string {
+  return deterministicMock.generateHex(length);
+}
+
+/** @see DeterministicMockData.generateTransactionHash */
+export function generateTransactionHash(): string {
+  return deterministicMock.generateTransactionHash();
+}
+
+/** @see DeterministicMockData.generateEventId */
+export function generateEventId(): string {
+  return deterministicMock.generateEventId();
+}
+
+/** @see DeterministicMockData.generateMockHistory */
+export function generateMockHistory(count: number = 5) {
+  return deterministicMock.generateMockHistory(count);
+}
+
+/** @see DeterministicMockData.generateMockEvents */
+export function generateMockEvents(count: number = 3) {
+  return deterministicMock.generateMockEvents(count);
+}
+
+/** @see DeterministicMockData.reset */
+export function resetDeterministicMock(): void {
+  deterministicMock.reset();
+}
