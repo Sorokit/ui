@@ -123,6 +123,19 @@ export interface MultiSendRow {
   txHash?: string;
 }
 
+/**
+ * Default remaining-XLM level (after amount + fee) below which a low balance
+ * warning is shown (#1255). Stellar accounts need a minimum reserve to stay
+ * open and to keep paying fees, so draining below a few XLM is usually a
+ * mistake worth flagging.
+ */
+export const DEFAULT_LOW_BALANCE_THRESHOLD_XLM = 5;
+
+/** Formats an XLM amount with up to 7 decimals and no trailing zeros. */
+function formatXlm(value: number): string {
+  return Number(Math.max(0, value).toFixed(7)).toString();
+}
+
 export interface TransactionPanelProps {
   defaultDestination?: string;
   defaultAmount?: string;
@@ -133,6 +146,11 @@ export interface TransactionPanelProps {
   onError?: (error: string) => void;
   className?: string;
   defaultMode?: "single" | "multi";
+  /**
+   * Warn when an XLM payment would leave less than this many XLM in the
+   * account (after the network fee). Set to 0 to disable. Default: 5.
+   */
+  lowBalanceThreshold?: number;
 }
 
 export function TransactionPanel({
@@ -145,6 +163,7 @@ export function TransactionPanel({
   onError,
   className,
   defaultMode = "single",
+  lowBalanceThreshold = DEFAULT_LOW_BALANCE_THRESHOLD_XLM,
 }: TransactionPanelProps = {}) {
   const {
     address,
@@ -298,6 +317,16 @@ export function TransactionPanel({
       : parsedAmount <= (selectedAssetBalance ? parseFloat(selectedAssetBalance.balance) : 0));
   const exceedsSpendableBalance =
     isSendingXlm && !isNaN(parsedAmount) && parsedAmount > 0 && parsedAmount > spendableXlm;
+  // #1255: warn (without blocking) when a fundable XLM payment would leave the
+  // account below the configured threshold. Insufficient-balance cases are
+  // already covered by the error above, so they don't also get this warning.
+  const remainingXlmAfterTx = xlmBalanceNumber - estimatedFeeXlm - parsedAmount;
+  const showLowBalanceWarning =
+    isSendingXlm &&
+    lowBalanceThreshold > 0 &&
+    isAmountValid &&
+    hasSufficientBalance &&
+    remainingXlmAfterTx < lowBalanceThreshold;
 
   const canSubmit =
     isConnected &&
@@ -1321,6 +1350,12 @@ export function TransactionPanel({
               <Badge variant="error" dot live data-testid="balance-warning-badge">
                 Exceeds spendable balance (amount + est. fee of {estimatedFeeXlm.toFixed(7)}{" "}
                 XLM)
+              </Badge>
+            )}
+            {amountDirty && showLowBalanceWarning && (
+              <Badge variant="warning" dot live data-testid="low-balance-warning">
+                Your remaining balance will be {formatXlm(remainingXlmAfterTx)} XLM (below{" "}
+                {formatXlm(lowBalanceThreshold)} XLM)
               </Badge>
             )}
             <Select
