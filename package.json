@@ -48,7 +48,9 @@
     "typecheck:watch": "tsc -b --noEmit --watch",
     "type-check": "tsc -b --noEmit",
     "validate": "npm run typecheck && npm run lint",
-    "size": "npm run build && size-limit"
+    "size": "npm run build && size-limit",
+    "perf:lighthouse": "npx --yes @lhci/cli@0.15.1 autorun --config=./lighthouserc.json",
+    "perf:lighthouse:check": "node scripts/check-lighthouse-report.mjs .lighthouseci lighthouserc.json"
   },
   "dependencies": {
     "@hugeicons/core-free-icons": "^4.2.2",
