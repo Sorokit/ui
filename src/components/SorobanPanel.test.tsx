@@ -58,6 +58,49 @@ describe("SorobanPanel", () => {
     } as unknown as ReturnType<typeof useSorokit>);
   });
 
+  it("simulates then invokes the same contract call and shows each result (#1269)", async () => {
+    mockSimulateContract.mockResolvedValueOnce({
+      data: { step: "simulated" },
+      error: null,
+    });
+    mockInvokeContract.mockResolvedValueOnce({
+      data: { step: "invoked" },
+      error: null,
+    });
+    const contractId = fakeContractId(1);
+    const { rerender } = render(
+      <SorobanPanel contractId={contractId} onContractIdChange={() => {}} mode="simulate" />,
+    );
+    fireEvent.change(screen.getByLabelText("Method"), {
+      target: { value: "transfer" },
+    });
+    fireEvent.change(screen.getByLabelText("Arguments (JSON array)"), {
+      target: { value: '["arg1", 42]' },
+    });
+
+    fireEvent.click(screen.getByTestId("soroban-submit"));
+    expect(await screen.findByText("Simulation Result")).toBeInTheDocument();
+    expect(screen.getByText(/"step": "simulated"/)).toBeInTheDocument();
+    expect(mockInvokeContract).not.toHaveBeenCalled();
+
+    // Clear the simulation so the next result can only come from the invocation.
+    fireEvent.click(screen.getByTestId("soroban-clear"));
+    rerender(
+      <SorobanPanel contractId={contractId} onContractIdChange={() => {}} mode="invoke" />,
+    );
+    fireEvent.click(screen.getByTestId("soroban-submit"));
+    expect(await screen.findByText(/"step": "invoked"/)).toBeInTheDocument();
+
+    const expectedCall = {
+      contractId,
+      method: "transfer",
+      args: ["arg1", 42],
+      sourceAccount: "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWNA",
+    };
+    expect(mockSimulateContract).toHaveBeenCalledWith(expectedCall);
+    expect(mockInvokeContract).toHaveBeenCalledWith(expectedCall);
+  });
+
   describe("invoke mode (default)", () => {
     it("should have invoke button disabled when method is empty", () => {
       render(<SorobanPanel contractId="" onContractIdChange={() => {}} />);
