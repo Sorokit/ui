@@ -331,7 +331,15 @@ export function createMockClient(
       },
       getClaimableBalances: async (address?: string) => {
         if (!address) return { data: [], error: null };
-        return { data: customClaimables ?? [], error: null };
+        const browserClaimables =
+          typeof window === "undefined"
+            ? undefined
+            : (
+                window as Window & {
+                  __MOCK_CLAIMABLE_BALANCES__?: ClaimableBalance[];
+                }
+              ).__MOCK_CLAIMABLE_BALANCES__;
+        return { data: customClaimables ?? browserClaimables ?? [], error: null };
       },
       claimBalance: async (
         balanceId?: string,

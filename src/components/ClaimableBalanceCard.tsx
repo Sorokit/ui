@@ -4,6 +4,7 @@ import { CopyAddressButton } from "@/components/CopyAddressButton";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { SkeletonCard } from "@/components/ui/Skeleton";
+import { useOptionalToast } from "@/context/ToastContext";
 import { useSorokit } from "@/context/useSorokit";
 import type { ClaimableBalance } from "@/lib/client";
 import { cn, safeFormat, truncateAddress } from "@/lib/utils";
@@ -51,6 +52,7 @@ export function BalanceRow({
   onClaimed,
 }: BalanceRowProps) {
   const { client } = useSorokit();
+  const toast = useOptionalToast();
   const [claiming, setClaiming] = useState(false);
   const [claimed, setClaimed] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
@@ -98,6 +100,9 @@ export function BalanceRow({
         return;
       }
       setClaimed(true);
+      toast?.success("Balance claimed", {
+        message: `Claimed ${safeFormat(cb.amount)} ${assetCode}`,
+      });
       // Hand the id up so the parent removes this row immediately
       onClaimed?.(cb.id);
     } catch (err) {
