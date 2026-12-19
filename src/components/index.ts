@@ -36,9 +36,13 @@ export {
   CardHeader,
   CardTitle,
 } from "./ui/Card";
+export type { IconButtonProps } from "./ui/IconButton";
+export { IconButton } from "./ui/IconButton";
 export type { InfoCellProps } from "./ui/InfoCell";
 export { InfoCell } from "./ui/InfoCell";
 export { Input } from "./ui/Input";
+export type { InputFieldProps } from "./ui/InputField";
+export { InputField } from "./ui/InputField";
 export { LabelledValue } from "./ui/LabelledValue";
 export { Separator } from "./ui/Separator";
 export {
