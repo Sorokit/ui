@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSorokit } from "@/context/useSorokit";
 import { getClient } from "@/lib/client";
 import { truncateAddress } from "@/lib/utils";
+import { createMockAddress } from "@/test/factories";
 
 import { WalletConnectButton } from "./WalletConnectButton";
 
@@ -669,6 +670,491 @@ describe("WalletConnectButton", () => {
       expect(
         screen.getByRole("button", { name: "Connect Wallet" }),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("WalletConnectButton State Machine (#1260)", () => {
+    it("transitions idle -> connecting with mocked connectWallet callback and guards re-entrant clicks", async () => {
+      const connectWallet = vi.fn().mockResolvedValue(undefined);
+      const clearError = vi.fn();
+      let state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: false,
+        address: null,
+        error: null,
+        connectWallet,
+        clearError,
+      });
+
+      vi.mocked(useSorokit).mockImplementation(() => state);
+
+      const { container, rerender } = render(<WalletConnectButton />);
+
+      // State 1: idle
+      const idleButton = screen.getByRole("button", { name: "Connect Wallet" });
+      expect(idleButton).toBeEnabled();
+      expect(idleButton).toHaveAttribute("aria-haspopup", "dialog");
+      expect(idleButton).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByTestId("connection-error-alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+      // Open wallet selection modal from idle
+      fireEvent.click(idleButton);
+      await waitFor(() =>
+        expect(
+          screen.getByRole("dialog", { name: /connect a wallet/i }),
+        ).toBeInTheDocument(),
+      );
+      expect(idleButton).toHaveAttribute("aria-expanded", "true");
+      expect(clearError).toHaveBeenCalledTimes(1);
+
+      // Select wallet -> invokes connectWallet and enters connecting state
+      fireEvent.click(getWalletButton(/Freighter/i));
+      expect(connectWallet).toHaveBeenCalledTimes(1);
+
+      state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: true,
+        address: null,
+        error: null,
+        connectWallet,
+        clearError,
+      });
+      rerender(<WalletConnectButton />);
+
+      // State 2: connecting
+      const connectingButton = screen.getByRole("button", {
+        name: /connecting…/i,
+        hidden: true,
+      });
+      expect(connectingButton).toBeDisabled();
+      expect(connectingButton).toHaveAttribute("aria-busy", "true");
+      expect(container.querySelector(".animate-spin")).toBeInTheDocument();
+      expect(
+        screen.getByText(/waiting for freighter approval/i),
+      ).toBeInTheDocument();
+
+      // Clicking the disabled connecting button must not trigger another connectWallet call
+      fireEvent.click(connectingButton);
+      expect(connectWallet).toHaveBeenCalledTimes(1);
+    });
+
+    it("transitions connecting -> connected, closes modal, and renders connected pill", async () => {
+      const address = createMockAddress(42);
+      const connectWallet = vi.fn().mockResolvedValue(undefined);
+      let state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: false,
+        address: null,
+        connectWallet,
+      });
+
+      vi.mocked(useSorokit).mockImplementation(() => state);
+
+      const { container, rerender } = render(<WalletConnectButton />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Connect Wallet" }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("dialog", { name: /connect a wallet/i }),
+        ).toBeInTheDocument(),
+      );
+
+      fireEvent.click(getWalletButton(/Freighter/i));
+      expect(connectWallet).toHaveBeenCalledTimes(1);
+
+      // Connecting
+      state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: true,
+        address: null,
+        connectWallet,
+      });
+      rerender(<WalletConnectButton />);
+      expect(
+        screen.getByRole("button", { name: /connecting…/i, hidden: true }),
+      ).toHaveAttribute("aria-busy", "true");
+
+      // Connected
+      state = mockUseSorokit({
+        isConnected: true,
+        isConnecting: false,
+        address,
+        walletName: "Freighter",
+        connectWallet,
+      });
+      rerender(<WalletConnectButton />);
+
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+      expect(
+        screen.getByRole("button", {
+          name: `Wallet connected: ${address}. Click to manage.`,
+        }),
+      ).toBeInTheDocument();
+      expect(screen.getByText(truncateAddress(address))).toBeInTheDocument();
+      expect(container.querySelector(".bg-green")).toBeInTheDocument();
+      expect(screen.queryByTestId("connection-error-alert")).not.toBeInTheDocument();
+    });
+
+    it("transitions connecting -> error and displays modal error followed by inline error alert", async () => {
+      const connectWallet = vi.fn().mockResolvedValue(undefined);
+      let state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: false,
+        error: null,
+        connectWallet,
+      });
+
+      vi.mocked(useSorokit).mockImplementation(() => state);
+
+      const { rerender } = render(<WalletConnectButton />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Connect Wallet" }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("dialog", { name: /connect a wallet/i }),
+        ).toBeInTheDocument(),
+      );
+
+      fireEvent.click(getWalletButton(/Freighter/i));
+
+      // Connecting
+      state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: true,
+        error: null,
+        connectWallet,
+      });
+      rerender(<WalletConnectButton />);
+
+      // Connecting -> error
+      state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: false,
+        error: "Wallet extension is locked",
+        errorSeverity: "error",
+        connectWallet,
+      });
+      rerender(<WalletConnectButton />);
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole("dialog", { name: /connection failed/i }),
+        ).toBeInTheDocument(),
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Wallet extension is locked",
+      );
+      // Inline alert stays hidden while the modal is showing the error
+      expect(screen.queryByTestId("connection-error-alert")).not.toBeInTheDocument();
+
+      // Closing the modal exposes the inline error alert and re-enables Connect Wallet
+      fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+
+      const inlineAlert = screen.getByTestId("connection-error-alert");
+      expect(inlineAlert).toHaveTextContent("Wallet extension is locked");
+      expect(inlineAlert).toHaveAttribute("data-severity", "error");
+      expect(
+        screen.getByRole("button", { name: "Connect Wallet" }),
+      ).toBeEnabled();
+    });
+
+    it("recovers from error via modal 'Try again' (idle -> connecting -> error -> retry -> connecting -> connected)", async () => {
+      const address = createMockAddress(7);
+      const connectWallet = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("Network timeout"))
+        .mockResolvedValueOnce(undefined);
+      const clearError = vi.fn();
+
+      let state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: false,
+        address: null,
+        error: null,
+        connectWallet,
+        clearError,
+      });
+
+      vi.mocked(useSorokit).mockImplementation(() => state);
+
+      const { rerender } = render(<WalletConnectButton />);
+
+      // 1. Idle -> open modal -> select Freighter -> connecting
+      fireEvent.click(screen.getByRole("button", { name: "Connect Wallet" }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("dialog", { name: /connect a wallet/i }),
+        ).toBeInTheDocument(),
+      );
+
+      fireEvent.click(getWalletButton(/Freighter/i));
+      expect(connectWallet).toHaveBeenCalledTimes(1);
+
+      state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: true,
+        address: null,
+        error: null,
+        connectWallet,
+        clearError,
+      });
+      rerender(<WalletConnectButton />);
+
+      // 2. Connecting -> error
+      state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: false,
+        address: null,
+        error: "Network timeout",
+        connectWallet,
+        clearError,
+      });
+      rerender(<WalletConnectButton />);
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole("dialog", { name: /connection failed/i }),
+        ).toBeInTheDocument(),
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent("Network timeout");
+
+      // 3. Error recovery: click 'Try again' clears error and returns to wallet selection
+      clearError.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(clearError).toHaveBeenCalledTimes(1);
+
+      state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: false,
+        address: null,
+        error: null,
+        connectWallet,
+        clearError,
+      });
+      rerender(<WalletConnectButton />);
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole("dialog", { name: /connect a wallet/i }),
+        ).toBeInTheDocument(),
+      );
+
+      // 4. Retry connection -> connecting -> connected
+      fireEvent.click(getWalletButton(/xBull/i));
+      expect(connectWallet).toHaveBeenCalledTimes(2);
+
+      state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: true,
+        address: null,
+        error: null,
+        connectWallet,
+        clearError,
+      });
+      rerender(<WalletConnectButton />);
+      expect(
+        screen.getByText(/waiting for xbull approval/i),
+      ).toBeInTheDocument();
+
+      state = mockUseSorokit({
+        isConnected: true,
+        isConnecting: false,
+        address,
+        walletName: "xBull",
+        error: null,
+        connectWallet,
+        clearError,
+      });
+      rerender(<WalletConnectButton />);
+
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+      expect(screen.getByText(truncateAddress(address))).toBeInTheDocument();
+      expect(screen.queryByTestId("connection-error-alert")).not.toBeInTheDocument();
+    });
+
+    it("recovers from inline error via 'Clear error' and reconnects cleanly", async () => {
+      const address = createMockAddress(9);
+      const connectWallet = vi.fn().mockResolvedValue(undefined);
+      const clearError = vi.fn();
+
+      let state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: false,
+        error: "User rejected request",
+        errorSeverity: "info",
+        connectWallet,
+        clearError,
+      });
+
+      vi.mocked(useSorokit).mockImplementation(() => state);
+
+      const { rerender } = render(<WalletConnectButton />);
+
+      // Inline error state with info severity
+      const alert = screen.getByTestId("connection-error-alert");
+      expect(alert).toHaveTextContent("User rejected request");
+      expect(alert).toHaveAttribute("data-severity", "info");
+
+      // Dismiss inline error -> returns to idle
+      fireEvent.click(screen.getByRole("button", { name: "Clear error" }));
+      expect(clearError).toHaveBeenCalledTimes(1);
+
+      state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: false,
+        error: null,
+        connectWallet,
+        clearError,
+      });
+      rerender(<WalletConnectButton />);
+      expect(screen.queryByTestId("connection-error-alert")).not.toBeInTheDocument();
+
+      // Reconnect from recovered idle state -> connecting -> connected
+      fireEvent.click(screen.getByRole("button", { name: "Connect Wallet" }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("dialog", { name: /connect a wallet/i }),
+        ).toBeInTheDocument(),
+      );
+      fireEvent.click(getWalletButton(/Freighter/i));
+      expect(connectWallet).toHaveBeenCalledTimes(1);
+
+      state = mockUseSorokit({
+        isConnected: true,
+        isConnecting: false,
+        address,
+        error: null,
+        connectWallet,
+        clearError,
+      });
+      rerender(<WalletConnectButton />);
+
+      expect(screen.getByText(truncateAddress(address))).toBeInTheDocument();
+      expect(screen.queryByTestId("connection-error-alert")).not.toBeInTheDocument();
+    });
+
+    it("completes the full 5-state lifecycle: idle -> connecting -> connected -> disconnecting -> idle", async () => {
+      const address = createMockAddress(15);
+      const connectWallet = vi.fn().mockResolvedValue(undefined);
+      const disconnectWallet = vi.fn().mockResolvedValue(undefined);
+      const clearError = vi.fn();
+      localStorage.setItem("sorokit_wallet_session", "active-session");
+
+      let state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: false,
+        isDisconnecting: false,
+        address: null,
+        connectWallet,
+        disconnectWallet,
+        clearError,
+      });
+
+      vi.mocked(useSorokit).mockImplementation(() => state);
+
+      const { rerender } = render(<WalletConnectButton />);
+
+      // 1. Idle
+      fireEvent.click(screen.getByRole("button", { name: "Connect Wallet" }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("dialog", { name: /connect a wallet/i }),
+        ).toBeInTheDocument(),
+      );
+
+      // 2. Connecting
+      fireEvent.click(getWalletButton(/Freighter/i));
+      expect(connectWallet).toHaveBeenCalledTimes(1);
+
+      state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: true,
+        isDisconnecting: false,
+        address: null,
+        connectWallet,
+        disconnectWallet,
+        clearError,
+      });
+      rerender(<WalletConnectButton />);
+      expect(
+        screen.getByRole("button", { name: /connecting…/i, hidden: true }),
+      ).toBeDisabled();
+
+      // 3. Connected
+      state = mockUseSorokit({
+        isConnected: true,
+        isConnecting: false,
+        isDisconnecting: false,
+        address,
+        connectWallet,
+        disconnectWallet,
+        clearError,
+      });
+      rerender(<WalletConnectButton />);
+
+      // Allow the button's effect to flush connectModalOpen -> false before disconnecting
+      await act(async () => {
+        await new Promise((resolve) => window.setTimeout(resolve, 0));
+      });
+
+      const connectedPill = screen.getByRole("button", {
+        name: `Wallet connected: ${address}. Click to manage.`,
+      });
+      expect(connectedPill).toBeInTheDocument();
+
+      // 4. Disconnecting
+      fireEvent.click(connectedPill);
+      const disconnectItem = screen.getByRole("menuitem", { name: /disconnect/i });
+      fireEvent.click(disconnectItem);
+
+      await waitFor(() => expect(disconnectWallet).toHaveBeenCalledTimes(1));
+      expect(localStorage.getItem("sorokit_wallet_session")).toBeNull();
+
+      state = mockUseSorokit({
+        isConnected: true,
+        isConnecting: false,
+        isDisconnecting: true,
+        address,
+        connectWallet,
+        disconnectWallet,
+        clearError,
+      });
+      rerender(<WalletConnectButton />);
+
+      // Ensure dropdown is open to verify disconnecting state indicator
+      const pillWhileDisconnecting = screen.getByRole("button", {
+        name: /wallet connected/i,
+      });
+      if (pillWhileDisconnecting.getAttribute("aria-expanded") !== "true") {
+        fireEvent.click(pillWhileDisconnecting);
+      }
+      expect(screen.getByText("Disconnecting…")).toBeInTheDocument();
+      expect(
+        screen.getByRole("menuitem", { name: /disconnect/i }),
+      ).toHaveAttribute("aria-disabled", "true");
+
+      // 5. Back to Idle
+      state = mockUseSorokit({
+        isConnected: false,
+        isConnecting: false,
+        isDisconnecting: false,
+        address: null,
+        connectWallet,
+        disconnectWallet,
+        clearError,
+      });
+      rerender(<WalletConnectButton />);
+
+      expect(
+        screen.getByRole("button", { name: "Connect Wallet" }),
+      ).toBeEnabled();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("connection-error-alert")).not.toBeInTheDocument();
     });
   });
 });
