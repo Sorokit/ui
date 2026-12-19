@@ -213,6 +213,20 @@ If a change pushes the bundle over budget, the check fails with a clear message
 showing the current size versus the limit. Avoid this by keeping runtime
 dependencies in `devDependencies` where possible and lazy-loading heavy assets.
 
+### Lighthouse performance regression checks
+
+Automated Lighthouse audits run on push and pull requests via
+`.github/workflows/lighthouse.yml` using the budgets configured in
+`lighthouserc.json` (tracking Performance, Accessibility, Best Practices, SEO,
+and Core Web Vitals such as LCP, FCP, CLS, TBT, and Speed Index). Reports are
+uploaded as CI artifacts (`lighthouse-reports`) and regressions beyond the
+configured thresholds fail the build. Run locally with:
+
+```bash
+npm run perf:lighthouse
+npm run perf:lighthouse:check
+```
+
 ## Code Review
 
 - All PRs must have at least one approval
