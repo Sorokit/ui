@@ -73,4 +73,21 @@ describe("TransactionPanel review details", () => {
       expect.objectContaining({ source: OTHER_ADDRESS }),
     );
   });
+
+  it("shows the current recipient in the review after the destination is corrected (#1254)", async () => {
+    render(<TransactionPanel />);
+    fillPayment(DESTINATION);
+
+    expect(await openReview()).toHaveTextContent(
+      "Send 10 XLM to GCEZWKCA...S674JZ",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    fillPayment(OTHER_ADDRESS);
+
+    const dialog = await openReview();
+    expect(dialog).toHaveTextContent("Send 10 XLM to GA7QYNF7...UJVSGZ");
+    expect(dialog).not.toHaveTextContent("GCEZWKCA...S674JZ");
+    expect(submit).not.toHaveBeenCalled();
+  });
 });
