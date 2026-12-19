@@ -433,6 +433,55 @@ describe("AssetFilter", () => {
     );
   });
 
+  // #1296: explicit open/close/select integration coverage for the sort
+  // dropdown, since the existing tests above only exercised selecting an
+  // option, not the open/closed lifecycle itself.
+  it("sort dropdown is closed by default (#1296)", () => {
+    renderComponent();
+    expect(screen.queryByText("Default")).not.toBeInTheDocument();
+    expect(screen.queryByText("Popularity")).not.toBeInTheDocument();
+  });
+
+  it("opens the sort dropdown on click, revealing every sort option (#1296)", () => {
+    renderComponent();
+    fireEvent.click(screen.getByText(/sort/i));
+    expect(screen.getByText("Default")).toBeInTheDocument();
+    expect(screen.getByText("Name")).toBeInTheDocument();
+    expect(screen.getByText("Balance")).toBeInTheDocument();
+  });
+
+  it("toggles the sort dropdown closed when its trigger is clicked again (#1296)", () => {
+    renderComponent();
+    const trigger = screen.getByText(/sort/i);
+    fireEvent.click(trigger);
+    expect(screen.getByText("Default")).toBeInTheDocument();
+    fireEvent.click(trigger);
+    expect(screen.queryByText("Default")).not.toBeInTheDocument();
+  });
+
+  it("closes the sort dropdown after selecting an option, and reflects the new selection (#1296)", () => {
+    renderComponent();
+    fireEvent.click(screen.getByText(/sort/i));
+    fireEvent.click(screen.getByText("Balance"));
+
+    // The option list is gone (dropdown closed)...
+    expect(screen.queryByText("Default")).not.toBeInTheDocument();
+    // ...and the trigger itself now reflects the selection, proving the
+    // click actually applied it rather than just closing the popover.
+    expect(screen.getByText(/Sort: Balance/)).toBeInTheDocument();
+  });
+
+  it("closes the sort dropdown on an outside click without changing the selection (#1296)", () => {
+    renderComponent();
+    fireEvent.click(screen.getByText(/sort/i));
+    expect(screen.getByText("Default")).toBeInTheDocument();
+
+    fireEvent.mouseDown(document.body);
+
+    expect(screen.queryByText("Default")).not.toBeInTheDocument();
+    expect(screen.getByText(/Sort: Default/)).toBeInTheDocument();
+  });
+
   it("allows arrow-key navigation after typing in filter (#853)", () => {
     const onSelect = vi.fn();
     renderComponent({ onAssetSelect: onSelect });
