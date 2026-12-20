@@ -140,12 +140,20 @@ export type {
 export { TransactionConfirmModal } from "./TransactionConfirmModal";
 export { TransactionHistory } from "./TransactionHistory";
 export type {
+  ColumnVisibility,
   SortDirection,
   SortField,
+  TransactionColumnKey,
   TransactionFilters,
   TransactionHistoryTableProps,
 } from "./TransactionHistoryTable";
-export { TransactionHistoryTable } from "./TransactionHistoryTable";
+export {
+  COLUMN_VISIBILITY_STORAGE_KEY,
+  DEFAULT_COLUMN_VISIBILITY,
+  loadColumnVisibility,
+  saveColumnVisibility,
+  TransactionHistoryTable,
+} from "./TransactionHistoryTable";
 export type {
   ScheduledTransaction,
   TransactionTemplate,

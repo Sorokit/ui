@@ -3,7 +3,10 @@ import { beforeEach,describe, expect, it, vi } from "vitest";
 
 import { getClient } from "@/lib/client";
 
-import { TransactionHistoryTable } from "./TransactionHistoryTable";
+import {
+  COLUMN_VISIBILITY_STORAGE_KEY,
+  TransactionHistoryTable,
+} from "./TransactionHistoryTable";
 
 // Mock context
 vi.mock("@/context/useSorokit", () => ({
@@ -37,6 +40,7 @@ URL.revokeObjectURL = mockRevokeObjectURL;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.clear();
   // clearAllMocks() only clears call history, not return-value overrides set
   // via mockReturnValue in individual tests, so restore the default here.
   vi.mocked(getClient).mockReturnValue({
@@ -305,6 +309,147 @@ describe("TransactionHistoryTable", () => {
       // the first row is "Failed" and the row after it is the "Success" one.
       expect(lines[1]).toContain("Failed");
       expect(lines[2]).toContain("Success");
+    });
+  });
+
+  describe("Customizable columns (#1258)", () => {
+    it("renders the column settings button", () => {
+      render(<TransactionHistoryTable />);
+      const settingsBtn = screen.getByRole("button", {
+        name: "Customize columns",
+      });
+      expect(settingsBtn).toBeInTheDocument();
+      expect(settingsBtn).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("opens and closes the column settings menu with checkboxes for each column", () => {
+      render(<TransactionHistoryTable />);
+      const settingsBtn = screen.getByRole("button", {
+        name: "Customize columns",
+      });
+
+      fireEvent.click(settingsBtn);
+      expect(settingsBtn).toHaveAttribute("aria-expanded", "true");
+      expect(
+        screen.getByRole("dialog", { name: "Customize columns" }),
+      ).toBeInTheDocument();
+
+      for (const label of ["Hash", "Ledger", "Date", "Fee", "Ops", "Memo", "Status"]) {
+        const checkbox = screen.getByRole("checkbox", { name: label });
+        expect(checkbox).toBeInTheDocument();
+        expect(checkbox).toBeChecked();
+      }
+
+      // Closes on Escape
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(
+        screen.queryByRole("dialog", { name: "Customize columns" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("toggles column visibility in the table when checkboxes are clicked", async () => {
+      render(<TransactionHistoryTable />);
+      await waitFor(() => screen.getByText(/25 transactions/));
+
+      const table = document.querySelector("table")!;
+      expect(table.querySelector("thead")?.textContent).toContain("Memo");
+      expect(table.querySelector("thead")?.textContent).toContain("Fee");
+
+      fireEvent.click(screen.getByRole("button", { name: "Customize columns" }));
+
+      // Hide Memo column
+      const memoCheckbox = screen.getByRole("checkbox", { name: "Memo" });
+      fireEvent.click(memoCheckbox);
+      expect(memoCheckbox).not.toBeChecked();
+      expect(table.querySelector("thead")?.textContent).not.toContain("Memo");
+      expect(screen.queryByText("Memo #0")).not.toBeInTheDocument();
+
+      // Hide Fee column
+      const feeCheckbox = screen.getByRole("checkbox", { name: "Fee" });
+      fireEvent.click(feeCheckbox);
+      expect(feeCheckbox).not.toBeChecked();
+      expect(table.querySelector("thead")?.textContent).not.toContain("Fee");
+
+      // Re-enable Memo column
+      fireEvent.click(memoCheckbox);
+      expect(memoCheckbox).toBeChecked();
+      expect(table.querySelector("thead")?.textContent).toContain("Memo");
+    });
+
+    it("persists column visibility preferences to localStorage and restores on remount", async () => {
+      const { unmount } = render(<TransactionHistoryTable />);
+      await waitFor(() => screen.getByText(/25 transactions/));
+
+      fireEvent.click(screen.getByRole("button", { name: "Customize columns" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Memo" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Ops" }));
+
+      const stored = window.localStorage.getItem(COLUMN_VISIBILITY_STORAGE_KEY);
+      expect(stored).not.toBeNull();
+      const parsed = JSON.parse(stored!);
+      expect(parsed.memo).toBe(false);
+      expect(parsed.ops).toBe(false);
+      expect(parsed.hash).toBe(true);
+
+      unmount();
+
+      // Remount and verify saved preferences are restored
+      render(<TransactionHistoryTable />);
+      await waitFor(() => screen.getByText(/25 transactions/));
+
+      const table = document.querySelector("table")!;
+      expect(table.querySelector("thead")?.textContent).not.toContain("Memo");
+      expect(table.querySelector("thead")?.textContent).not.toContain("Ops");
+      expect(table.querySelector("thead")?.textContent).toContain("Hash");
+    });
+
+    it("prevents hiding the last remaining visible column and supports Reset", async () => {
+      render(<TransactionHistoryTable />);
+      await waitFor(() => screen.getByText(/25 transactions/));
+
+      fireEvent.click(screen.getByRole("button", { name: "Customize columns" }));
+
+      // Hide 6 of 7 columns
+      for (const label of ["Ledger", "Date", "Fee", "Ops", "Memo", "Status"]) {
+        fireEvent.click(screen.getByRole("checkbox", { name: label }));
+      }
+
+      // Hash is the last visible column — checkbox should be disabled
+      const hashCheckbox = screen.getByRole("checkbox", { name: "Hash" });
+      expect(hashCheckbox).toBeChecked();
+      expect(hashCheckbox).toBeDisabled();
+
+      // Reset restores all columns
+      fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+      expect(hashCheckbox).not.toBeDisabled();
+      for (const label of ["Hash", "Ledger", "Date", "Fee", "Ops", "Memo", "Status"]) {
+        expect(screen.getByRole("checkbox", { name: label })).toBeChecked();
+      }
+    });
+
+    it("falls back to default visibility when localStorage contains invalid JSON or all-false", async () => {
+      window.localStorage.setItem(COLUMN_VISIBILITY_STORAGE_KEY, "{invalid json");
+      const { unmount } = render(<TransactionHistoryTable />);
+      await waitFor(() => screen.getByText(/25 transactions/));
+      expect(document.querySelector("thead")?.textContent).toContain("Memo");
+      unmount();
+
+      window.localStorage.setItem(
+        COLUMN_VISIBILITY_STORAGE_KEY,
+        JSON.stringify({
+          hash: false,
+          ledger: false,
+          date: false,
+          fee: false,
+          ops: false,
+          memo: false,
+          status: false,
+        }),
+      );
+      render(<TransactionHistoryTable />);
+      await waitFor(() => screen.getByText(/25 transactions/));
+      expect(document.querySelector("thead")?.textContent).toContain("Hash");
+      expect(document.querySelector("thead")?.textContent).toContain("Memo");
     });
   });
 });
