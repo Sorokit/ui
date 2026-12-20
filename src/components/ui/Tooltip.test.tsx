@@ -1,9 +1,12 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Tooltip } from "./Tooltip";
 
 describe("Tooltip", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
   it("is hidden by default", () => {
     render(
       <Tooltip content="Copy address">
@@ -117,5 +120,68 @@ describe("Tooltip", () => {
     const trigger = screen.getByRole("button", { name: "Copy" });
     expect(trigger).toBeInTheDocument();
     expect(trigger).not.toHaveAttribute("data-state");
+  });
+
+  describe("mobile viewport overflow prevention (#1053)", () => {
+    const LONG_STELLAR_ADDRESS =
+      "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+
+    it("constrains tooltip max-width to stay within narrow mobile viewports and wraps long unbroken strings", () => {
+      vi.stubGlobal("innerWidth", 240);
+
+      render(
+        <Tooltip content={LONG_STELLAR_ADDRESS} open>
+          <button>Address</button>
+        </Tooltip>,
+      );
+
+      const tooltip = screen.getByRole("tooltip");
+      const contentEl = tooltip.closest("[data-side]") as HTMLElement;
+      expect(contentEl).toBeInTheDocument();
+      // 240px viewport - 16px margin = 224px max width so it cannot overflow horizontally
+      expect(contentEl.style.maxWidth).toBe("224px");
+      expect(contentEl).toHaveClass("break-words");
+      expect(contentEl).toHaveClass("[overflow-wrap:anywhere]");
+      expect(tooltip).toHaveTextContent(LONG_STELLAR_ADDRESS);
+    });
+
+    it("repositions horizontal side='right' tooltips to vertical placement on mobile viewports", () => {
+      vi.stubGlobal("innerWidth", 375);
+
+      render(
+        <Tooltip content={LONG_STELLAR_ADDRESS} side="right" open>
+          <button>Address</button>
+        </Tooltip>,
+      );
+
+      const contentEl = screen.getByRole("tooltip").closest("[data-side]") as HTMLElement;
+      expect(contentEl).toBeInTheDocument();
+      expect(["top", "bottom"]).toContain(contentEl.getAttribute("data-side"));
+      expect(contentEl.style.maxWidth).toBe("260px");
+    });
+
+    it("updates width and placement constraints when viewport resizes to mobile", async () => {
+      vi.stubGlobal("innerWidth", 1024);
+
+      render(
+        <Tooltip content={LONG_STELLAR_ADDRESS} side="right" open>
+          <button>Address</button>
+        </Tooltip>,
+      );
+
+      const contentEl = screen.getByRole("tooltip").closest("[data-side]") as HTMLElement;
+      expect(contentEl).toHaveAttribute("data-side", "right");
+      expect(contentEl.style.maxWidth).toBe("260px");
+
+      act(() => {
+        vi.stubGlobal("innerWidth", 220);
+        window.dispatchEvent(new Event("resize"));
+      });
+
+      expect(contentEl.style.maxWidth).toBe("204px");
+      await waitFor(() => {
+        expect(["top", "bottom"]).toContain(contentEl.getAttribute("data-side"));
+      });
+    });
   });
 });
