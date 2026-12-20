@@ -173,6 +173,7 @@ export function TransactionPanel({
   const [preview, setPreview] = useState<TransactionPreviewData | null>(null);
   const [isBuildingPreview, setIsBuildingPreview] = useState(false);
   const [confirmingRecipient, setConfirmingRecipient] = useState(false);
+  const [showSimulation, setShowSimulation] = useState(false);
   const [estimatedFeeXlm, setEstimatedFeeXlm] = useState(0);
 
   // Template state
@@ -315,6 +316,13 @@ export function TransactionPanel({
     setAmount(value.toFixed(decimals).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "") || "0");
     setAmountDirty(true);
   }
+
+  // Before/after balances for the form as filled in right now.
+  const simulatedAssetAfter =
+    (selectedAssetBalance ? parseFloat(selectedAssetBalance.balance) : 0) -
+    (isNaN(parsedAmount) ? 0 : parsedAmount) -
+    (isSendingXlm ? estimatedFeeXlm : 0);
+  const simulatedXlmAfter = xlmBalanceNumber - estimatedFeeXlm;
 
   const canSubmit =
     isConnected &&
@@ -1362,6 +1370,48 @@ export function TransactionPanel({
                 </Button>
               ))}
             </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowSimulation((v) => !v)}
+              disabled={state === "loading"}
+              data-testid="simulate-button"
+            >
+              {showSimulation ? "Hide simulation" : "Simulate"}
+            </Button>
+            {showSimulation && (
+              <div
+                className="rounded-lg border border-line bg-surface-2 p-3 text-[12px] flex flex-col gap-1.5"
+                data-testid="simulation-result"
+              >
+                <div className="flex justify-between">
+                  <span className="text-ink-3">{selectedAsset} before</span>
+                  <span className="font-mono text-ink">
+                    {selectedAssetBalance?.balance ?? "0"}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-ink-3">{selectedAsset} after</span>
+                  <span
+                    className={cn(
+                      "font-mono",
+                      simulatedAssetAfter < 0 ? "text-red" : "text-ink",
+                    )}
+                  >
+                    {isAmountValid ? simulatedAssetAfter.toFixed(decimals) : "-"}
+                  </span>
+                </div>
+                {!isSendingXlm && (
+                  <div className="flex justify-between">
+                    <span className="text-ink-3">XLM after fee</span>
+                    <span className="font-mono text-ink">
+                      {simulatedXlmAfter.toFixed(decimals)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
             {amountDirty && exceedsSpendableBalance && (
               <Badge variant="error" dot live data-testid="balance-warning-badge">
                 Exceeds spendable balance (amount + est. fee of {estimatedFeeXlm.toFixed(7)}{" "}
