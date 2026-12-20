@@ -303,6 +303,19 @@ export function TransactionPanel({
   const exceedsSpendableBalance =
     isSendingXlm && !isNaN(parsedAmount) && parsedAmount > 0 && parsedAmount > spendableXlm;
 
+  // Share of the spendable balance, floored so the result never overshoots it.
+  const presetBase = isSendingXlm
+    ? Math.max(spendableXlm, 0)
+    : selectedAssetBalance
+      ? parseFloat(selectedAssetBalance.balance)
+      : 0;
+  function applyPreset(fraction: number) {
+    const scale = 10 ** decimals;
+    const value = Math.floor(presetBase * fraction * scale + 1e-9) / scale;
+    setAmount(value.toFixed(decimals).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "") || "0");
+    setAmountDirty(true);
+  }
+
   const canSubmit =
     isConnected &&
     isDestValid &&
@@ -1329,6 +1342,26 @@ export function TransactionPanel({
               }
               disabled={state === "loading"}
             />
+            <div className="flex gap-2" data-testid="amount-presets">
+              {[
+                { label: "25%", fraction: 0.25 },
+                { label: "50%", fraction: 0.5 },
+                { label: "75%", fraction: 0.75 },
+                { label: "Max", fraction: 1 },
+              ].map((p) => (
+                <Button
+                  key={p.label}
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => applyPreset(p.fraction)}
+                  disabled={state === "loading" || !(presetBase > 0)}
+                  data-testid={`amount-preset-${p.label.toLowerCase()}`}
+                >
+                  {p.label}
+                </Button>
+              ))}
+            </div>
             {amountDirty && exceedsSpendableBalance && (
               <Badge variant="error" dot live data-testid="balance-warning-badge">
                 Exceeds spendable balance (amount + est. fee of {estimatedFeeXlm.toFixed(7)}{" "}
