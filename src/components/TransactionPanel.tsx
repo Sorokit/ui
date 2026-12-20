@@ -332,6 +332,15 @@ export function TransactionPanel({
     );
   }
 
+  function clearForm() {
+    setDest("");
+    setAmount("");
+    setMemo("");
+    setDestDirty(false);
+    setAmountDirty(false);
+    setError(null);
+  }
+
   function resetMultiSend() {
     setMultiRows([
       { id: "row-1", destination: "", amount: "", asset: "XLM", status: "idle" },
@@ -1609,6 +1618,16 @@ export function TransactionPanel({
             New Transaction
           </Button>
         ) : (
+          <>
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            onClick={clearForm}
+            data-testid="clear-form"
+          >
+            Clear Form
+          </Button>
           <Button
             type="submit"
             form={formId}
@@ -1625,6 +1644,7 @@ export function TransactionPanel({
                   ? `Schedule ${selectedAsset}`
                   : `Send ${selectedAsset}`}
           </Button>
+          </>
         )}
       </div>
 
