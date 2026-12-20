@@ -80,6 +80,25 @@ describe("Button component", () => {
       expect(spinner).toBeInTheDocument();
     });
 
+    it.each([
+      ["sm", "w-3.5", "h-3.5"],
+      ["md", "w-4", "h-4"],
+      ["lg", "w-[18px]", "h-[18px]"],
+    ] as const)(
+      "scales the spinner to match the %s size's icon-slot dimensions (#1226)",
+      (size, widthClass, heightClass) => {
+        render(
+          <Button loading size={size}>
+            Submit
+          </Button>,
+        );
+        const spinner = screen.getByRole("button").querySelector(".animate-spin");
+        expect(spinner).toHaveClass(widthClass);
+        expect(spinner).toHaveClass(heightClass);
+        expect(spinner).not.toHaveClass("w-3", "h-3");
+      },
+    );
+
     it("keeps button label rendered while loading", () => {
       render(<Button loading>Processing Transaction</Button>);
       expect(screen.getByText("Processing Transaction")).toBeInTheDocument();
