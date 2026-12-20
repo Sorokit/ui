@@ -42,6 +42,10 @@
   --color-warning-fg: #fdba74;
   --color-warning-bg: rgba(249, 115, 22, 0.12);
   --color-warning-border: rgba(249, 115, 22, 0.3);
+  /* Error text (e.g. input validation messages). Raw --color-red is ~4.9:1 on
+     the dark surfaces but drops to ~3.5:1 on the light theme's near-white
+     surfaces, below WCAG AA (4.5:1), so the foreground is tuned per theme. */
+  --color-error-fg: #ef4444;
 }
 
 /* Light theme — opt in with data-theme="light" on <html>. See index.css for the documented token groups. */
@@ -64,6 +68,7 @@ html[data-theme="light"] {
   --color-warning-fg: #9a3412;
   --color-warning-bg: rgba(249, 115, 22, 0.12);
   --color-warning-border: rgba(154, 52, 18, 0.3);
+  --color-error-fg: #b91c1c;
 }
 html[data-theme="light"] {
   color-scheme: light;
@@ -90,6 +95,7 @@ html[data-theme="light"] {
   .bg-warning-dim { background-color: var(--color-warning-bg); }
   .border-warning-dim { border-color: var(--color-warning-border); }
   .text-red { color: var(--color-red); }
+  .text-error-fg { color: var(--color-error-fg); }
   .text-teal { color: var(--color-teal); }
   .text-purple { color: var(--color-purple); }
   .bg-success-dim { background-color: var(--color-success-bg); }
