@@ -478,6 +478,14 @@ export function TransactionStatusTracker({
                     </div>
                     <div className="flex items-center gap-2">
                       <button
+                        onClick={() => printReceipt(entry, network)}
+                        className="rounded-md border border-line bg-surface px-2.5 py-1.5 text-[11px] text-ink-3 transition-colors hover:bg-surface-2"
+                        aria-label={`Print receipt for transaction ${entry.hash}`}
+                        title="Print receipt"
+                      >
+                        Print
+                      </button>
+                      <button
                         onClick={() => void handleCopy(entry.hash)}
                         className="rounded-md border border-line bg-surface px-2.5 py-1.5 text-[11px] text-ink-3 transition-colors hover:bg-surface-2"
                         aria-label={`Copy transaction hash ${entry.hash}`}
@@ -580,6 +588,60 @@ export function TransactionStatusTracker({
       </div>
     </div>
   );
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Prints a plain receipt for one tracked transaction. The receipt is written
+ * into a hidden, sandboxed iframe (no scripts) so only the receipt is printed,
+ * and every value is escaped.
+ */
+function printReceipt(entry: TrackedTransaction, network: NetworkInfo | null) {
+  const rows: Array<[string, string | null]> = [
+    ["Transaction hash", entry.hash],
+    ["Status", getStatusLabel(entry.status)],
+    ["Network", network?.name ?? null],
+    ["Submitted", entry.submittedAt ? formatTimestamp(entry.submittedAt) : null],
+    [
+      entry.status === "confirmed" ? "Confirmed" : "Last checked",
+      formatTimestamp(entry.status === "confirmed" ? entry.confirmedAt : entry.lastCheckedAt),
+    ],
+    ["Error", entry.error],
+    ["Block explorer", explorerTxUrl(network, entry.hash)],
+  ];
+  const body = rows
+    .filter((row): row is [string, string] => !!row[1] && row[1] !== "\u2014")
+    .map(([label, value]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`)
+    .join("");
+  const html =
+    "<!doctype html><html><head><meta charset=\"utf-8\"><title>Transaction receipt</title>" +
+    "<style>body{font-family:system-ui,sans-serif;margin:32px;color:#000}h1{font-size:20px}" +
+    "table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:8px 0;" +
+    "border-bottom:1px solid #ccc;font-size:14px;vertical-align:top}th{width:30%}" +
+    "td{word-break:break-all}</style></head><body><h1>Transaction receipt</h1>" +
+    `<table>${body}</table></body></html>`;
+
+  const frame = document.createElement("iframe");
+  frame.setAttribute("aria-hidden", "true");
+  frame.setAttribute("sandbox", "allow-same-origin allow-modals");
+  frame.style.cssText = "position:fixed;width:0;height:0;border:0;";
+  frame.onload = () => {
+    const win = frame.contentWindow;
+    if (!win) return;
+    win.addEventListener("afterprint", () => frame.remove());
+    win.focus();
+    win.print();
+  };
+  frame.srcdoc = html;
+  document.body.appendChild(frame);
 }
 
 /**
