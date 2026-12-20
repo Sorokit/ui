@@ -240,6 +240,24 @@ export function TransactionPanel({
     setSavedDraft(null);
   }
 
+  // Paste & Validate (#1241): only a valid address from the clipboard is inserted.
+  const [pasteError, setPasteError] = useState<string | null>(null);
+
+  async function handlePasteAddress() {
+    setPasteError(null);
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!validateStellarAddress(text)) {
+        setPasteError("Clipboard does not contain a valid Stellar address");
+        return;
+      }
+      setDest(text);
+      setDestDirty(true);
+    } catch {
+      setPasteError("Could not read the clipboard");
+    }
+  }
+
   // Cancel and reset in-flight transaction or batch if the network switches mid-transaction (#1166)
   const prevNetworkRef = useRef(network?.name);
   useEffect(() => {
@@ -1312,6 +1330,23 @@ export function TransactionPanel({
               }
               disabled={state === "loading"}
             />
+            <div className="-mt-3 flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handlePasteAddress}
+                disabled={state === "loading"}
+                data-testid="paste-address-btn"
+              >
+                Paste &amp; Validate
+              </Button>
+              {pasteError && (
+                <span role="alert" className="text-[11px] text-red">
+                  {pasteError}
+                </span>
+              )}
+            </div>
             <Select
               label="Asset"
               value={selectedAsset}
