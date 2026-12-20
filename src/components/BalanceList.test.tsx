@@ -815,6 +815,86 @@ describe("BalanceList", () => {
     });
   });
 
+  describe("duplicate identical asset entries (issue #1219)", () => {
+    it("renders duplicate credit asset entries separately without React key collisions", () => {
+      const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const firstUsdc = { ...mockUsdcBalance, balance: "10.0000000" };
+      const secondUsdc = { ...mockUsdcBalance, balance: "25.0000000" };
+
+      vi.mocked(useSorokit).mockReturnValue({
+        balances: [firstUsdc, secondUsdc],
+        isLoadingAccount: false,
+        isConnected: true,
+      } as unknown as ReturnType<typeof useSorokit>);
+
+      render(<BalanceList />);
+
+      const badges = screen.getAllByTestId("asset-badge");
+      expect(badges).toHaveLength(2);
+      expect(screen.getByText("10.00")).toBeInTheDocument();
+      expect(screen.getByText("25.00")).toBeInTheDocument();
+
+      const duplicateWarnings = consoleSpy.mock.calls.filter(([msg]) =>
+        typeof msg === "string" && msg.includes("same key")
+      );
+      expect(duplicateWarnings).toHaveLength(0);
+      consoleSpy.mockRestore();
+    });
+
+    it("renders duplicate native XLM entries separately without React key collisions", () => {
+      const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const firstXlm = { ...mockXlmBalance, balance: "100.0000000" };
+      const secondXlm = { ...mockXlmBalance, balance: "42.0000000" };
+
+      vi.mocked(useSorokit).mockReturnValue({
+        balances: [firstXlm, secondXlm],
+        isLoadingAccount: false,
+        isConnected: true,
+      } as unknown as ReturnType<typeof useSorokit>);
+
+      render(<BalanceList />);
+
+      const badges = screen.getAllByTestId("asset-badge");
+      expect(badges).toHaveLength(2);
+      expect(screen.getByText("100.00")).toBeInTheDocument();
+      expect(screen.getByText("42.00")).toBeInTheDocument();
+
+      const duplicateWarnings = consoleSpy.mock.calls.filter(([msg]) =>
+        typeof msg === "string" && msg.includes("same key")
+      );
+      expect(duplicateWarnings).toHaveLength(0);
+      consoleSpy.mockRestore();
+    });
+
+    it("renders duplicate liquidity pool entries separately without React key collisions", () => {
+      const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const firstLp = { ...mockLpBalance, balance: "10.0000000" };
+      const secondLp = { ...mockLpBalance, balance: "15.0000000" };
+
+      vi.mocked(useSorokit).mockReturnValue({
+        balances: [firstLp, secondLp],
+        isLoadingAccount: false,
+        isConnected: true,
+      } as unknown as ReturnType<typeof useSorokit>);
+
+      render(<BalanceList />);
+
+      const badges = screen.getAllByTestId("asset-badge");
+      expect(badges).toHaveLength(2);
+      expect(screen.getByText("10.00")).toBeInTheDocument();
+      expect(screen.getByText("15.00")).toBeInTheDocument();
+
+      const duplicateWarnings = consoleSpy.mock.calls.filter(([msg]) =>
+        typeof msg === "string" && msg.includes("same key")
+      );
+      expect(duplicateWarnings).toHaveLength(0);
+      consoleSpy.mockRestore();
+    });
+  });
+
   describe("zero-balance toggle (issue #665)", () => {
     it("hides zero-balance trustlines when the toggle is enabled", () => {
       vi.mocked(useSorokit).mockReturnValue({

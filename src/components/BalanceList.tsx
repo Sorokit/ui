@@ -38,6 +38,27 @@ export function balanceKey(balance: Balance): string {
   return `${getAssetCode(balance)}-${balance.assetIssuer ?? "native"}`;
 }
 
+/**
+ * Assign a unique React key to every balance entry in a list. Uses
+ * `balanceKey(b)` for the first occurrence and appends an occurrence index
+ * (`-1`, `-2`, ...) if the API returns the exact same asset+issuer twice
+ * (issue #1219).
+ */
+function withUniqueKeys(
+  items: Balance[],
+): Array<{ balance: Balance; key: string }> {
+  const counts = new Map<string, number>();
+  return items.map((balance) => {
+    const base = balanceKey(balance);
+    const seen = counts.get(base) ?? 0;
+    counts.set(base, seen + 1);
+    return {
+      balance,
+      key: seen === 0 ? base : `${base}-${seen}`,
+    };
+  });
+}
+
 function compareBalances(a: Balance, b: Balance) {
   const aIsXlm = a.assetType === "native";
   const bIsXlm = b.assetType === "native";
@@ -202,8 +223,8 @@ export function BalanceList({
       (b) => b.assetType === "liquidity_pool_shares",
     );
     return {
-      sorted: sortBalances(regularBalances, sortMode),
-      sortedLp: sortBalances(lpBalances, sortMode),
+      sorted: withUniqueKeys(sortBalances(regularBalances, sortMode)),
+      sortedLp: withUniqueKeys(sortBalances(lpBalances, sortMode)),
     };
   }, [filtered, sortMode]);
 
@@ -306,9 +327,9 @@ export function BalanceList({
         <div>
           {sorted.length > 0 && (
             <div>
-              {sorted.map((b) => (
+              {sorted.map(({ balance: b, key }) => (
                 <AssetRow
-                  key={balanceKey(b)}
+                  key={key}
                   b={b}
                   showIssuerSuffix={Boolean(
                     b.assetIssuer && (codeCounts.get(getAssetCode(b)) ?? 0) > 1,
@@ -326,9 +347,9 @@ export function BalanceList({
                   Liquidity Positions
                 </h4>
               </div>
-              {sortedLp.map((b) => (
+              {sortedLp.map(({ balance: b, key }) => (
                 <AssetRow
-                  key={balanceKey(b)}
+                  key={key}
                   b={b}
                   showIssuerSuffix={Boolean(
                     b.assetIssuer && (codeCounts.get(getAssetCode(b)) ?? 0) > 1,
