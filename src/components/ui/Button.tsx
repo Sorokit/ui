@@ -91,6 +91,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       onKeyDownCapture,
       style,
       "aria-disabled": ariaDisabled,
+      "aria-label": ariaLabel,
+      "aria-busy": ariaBusyProp,
       ...props
     },
     ref,
@@ -101,6 +103,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     const [armed, setArmed] = useState(false);
     const isInert = !!disabled || !!loading;
     const isAriaDisabled = ariaDisabled === true || ariaDisabled === "true";
+    const computedAriaBusy = loading !== undefined ? loading : ariaBusyProp;
+    const computedAriaLabel = ariaLabel ?? (loading ? "Loading" : undefined);
 
     // When loading flips on, snapshot the rendered width so the layout stays
     // stable even when the spinner replaces a wider or narrower label.
@@ -260,7 +264,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
           target="_blank"
           rel="noopener noreferrer"
           aria-disabled={isInert || ariaDisabled || undefined}
-          aria-busy={loading || undefined}
+          aria-busy={computedAriaBusy}
+          aria-label={computedAriaLabel}
           className={classes}
           style={mergedStyle}
           onClickCapture={handleClickCapture as unknown as React.MouseEventHandler<HTMLAnchorElement>}
@@ -283,7 +288,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         aria-disabled={
           loading || (asChild && isInert) || ariaDisabled || undefined
         }
-        aria-busy={loading || undefined}
+        aria-busy={computedAriaBusy}
+        aria-label={computedAriaLabel}
         className={classes}
         style={mergedStyle}
         onClickCapture={handleClickCapture}

@@ -186,7 +186,11 @@ export function SorobanPanel({
   // them against the wrong signature.
   function handleMethodChange(raw: string) {
     const next = raw.slice(0, 64);
-    if (next !== method && abiMethods.includes(method) && abiMethods.includes(next)) {
+    if (
+      next !== method &&
+      abiMethods.some((m) => m.name === method) &&
+      abiMethods.some((m) => m.name === next)
+    ) {
       setArgs("");
     }
     setMethod(next);
@@ -511,6 +515,7 @@ export function SorobanPanel({
                         {mode === "simulate" ? "Simulation Result" : "Result"}
                       </Badge>
                       <Button
+                        type="button"
                         variant="secondary"
                         size="sm"
                         data-testid="soroban-copy-curl-success"
@@ -558,6 +563,7 @@ export function SorobanPanel({
                 {(state === "success" || state === "error") && (
                   <div className="mt-3">
                     <Button
+                      type="button"
                       variant="secondary"
                       size="sm"
                       data-testid="soroban-copy-curl-bottom"

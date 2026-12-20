@@ -64,6 +64,7 @@ describe("TransactionHistory", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     sessionStorage.clear();
+    localStorage.clear();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     mockClient.transaction.getHistory = vi.fn().mockResolvedValue({ data: [], error: null, total: 0 });
     vi.mocked(getClient).mockReturnValue(mockClient);
@@ -1207,5 +1208,32 @@ describe("TransactionHistory", () => {
         expect(getHistory).toHaveBeenCalledWith(NEW_ADDRESS, 1, PAGE_SIZE);
       });
     });
+  });
+
+  it("refreshes page 1 when sorokit:transaction-submitted is dispatched", async () => {
+    const initialTx = makeTx(0);
+    const submittedTx = makeTx(99);
+    const getHistory = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [initialTx], error: null, total: 1 })
+      .mockResolvedValueOnce({ data: [submittedTx, initialTx], error: null, total: 2 });
+    mockClient.transaction.getHistory = getHistory;
+
+    render(<TransactionHistory />);
+    act(() => { vi.advanceTimersByTime(0); });
+    await waitFor(() => {
+      expect(screen.getByText(/1 transaction/i)).toBeInTheDocument();
+    });
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent("sorokit:transaction-submitted"));
+    });
+    act(() => { vi.advanceTimersByTime(0); });
+
+    await waitFor(() => {
+      expect(screen.getByText(/2 transactions/i)).toBeInTheDocument();
+    });
+    expect(getHistory).toHaveBeenCalledTimes(2);
+    expect(getHistory).toHaveBeenLastCalledWith(ADDRESS, 1, PAGE_SIZE);
   });
 });

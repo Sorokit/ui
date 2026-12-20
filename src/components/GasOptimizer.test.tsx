@@ -334,6 +334,23 @@ describe("GasOptimizer", () => {
     await waitFor(() => expect(screen.getAllByText("2.0x")[0]).toBeInTheDocument());
   });
 
+  it("exposes the multiplier range and current value to assistive tech (#1061)", async () => {
+    mockClient();
+    render(<GasOptimizer />);
+
+    await waitFor(() => expect(screen.getByText("0.5x")).toBeInTheDocument());
+
+    const slider = screen.getByRole("slider", { name: "Gas price multiplier" });
+    expect(slider).toHaveAttribute("aria-valuemin", "0.5");
+    expect(slider).toHaveAttribute("aria-valuemax", "2");
+    expect(slider).toHaveAttribute("aria-valuenow", "1");
+    expect(slider).toHaveAttribute("title", "Valid range: 0.5x to 2.0x");
+
+    fireEvent.change(slider, { target: { value: "1.5" } });
+    await waitFor(() => expect(slider).toHaveAttribute("aria-valuenow", "1.5"));
+    expect(slider).toHaveAttribute("aria-valuetext", "1.5x");
+  });
+
   it("supports custom operations prop", async () => {
     mockClient();
     render(<GasOptimizer operations={["payment"]} />);
@@ -721,58 +738,53 @@ describe("GasOptimizer", () => {
   describe("Visibility polling (#772)", () => {
     it("pauses polling when isVisible is false and resumes when true", async () => {
       vi.useFakeTimers();
-      
-      let observerCallback: IntersectionObserverCallback | undefined;
-      vi.stubGlobal(
-        "IntersectionObserver",
-        vi.fn((cb) => {
-          observerCallback = cb;
-          return {
-            observe: vi.fn(),
-            unobserve: vi.fn(),
-            disconnect: vi.fn(),
-          };
-        })
-      );
-      
-      const { getGasPrice } = mockClient();
-      
-      const { unmount } = render(<GasOptimizer refreshInterval={5000} />);
-      
-      await vi.runOnlyPendingTimersAsync();
-      const count1 = getGasPrice.mock.calls.length;
-      
-      // Change visibility to false
-      act(() => {
-        observerCallback?.([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
-      });
-      
-      // Advance timers by multiple intervals
-      await act(async () => {
-        vi.advanceTimersByTime(15000);
-      });
-      
-      // Should not have polled while invisible
-      expect(getGasPrice.mock.calls.length).toBe(count1);
-      
-      // Change visibility to true
-      act(() => {
-        observerCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
-      });
-      
-      // Wait for immediate resumption effect
-      await vi.runOnlyPendingTimersAsync();
-      
-      // Advance by one interval
-      await act(async () => {
-        vi.advanceTimersByTime(5000);
-      });
-      
-      expect(getGasPrice.mock.calls.length).toBeGreaterThan(count1);
-      
-      unmount();
-      vi.useRealTimers();
-      vi.unstubAllGlobals();
+      try {
+        let observerCallback: IntersectionObserverCallback | undefined;
+        vi.stubGlobal(
+          "IntersectionObserver",
+          vi.fn((cb) => {
+            observerCallback = cb;
+            return {
+              observe: vi.fn(),
+              unobserve: vi.fn(),
+              disconnect: vi.fn(),
+            };
+          }),
+        );
+
+        const { getGasPrice } = mockClient();
+        const { unmount } = render(<GasOptimizer refreshInterval={5000} />);
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        const count1 = getGasPrice.mock.calls.length;
+        expect(count1).toBeGreaterThan(0);
+
+        act(() => {
+          observerCallback?.([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+        });
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(15000);
+        });
+        expect(getGasPrice.mock.calls.length).toBe(count1);
+
+        act(() => {
+          observerCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+        });
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+          await vi.advanceTimersByTimeAsync(5000);
+        });
+
+        expect(getGasPrice.mock.calls.length).toBeGreaterThan(count1);
+        unmount();
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      }
     });
   });
 });

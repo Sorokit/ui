@@ -4,6 +4,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProvider } from "@/__tests__/utils";
+import { NetworkStatusBanner } from "@/components/NetworkStatusBanner";
 import { getClient } from "@/lib/client";
 import { createMockClient, MOCK_ADDRESS } from "@/lib/mock-client";
 
@@ -62,6 +63,18 @@ const CallbackRefTestComponent = ({
 }) => {
   const { connectWallet, disconnectWallet, switchNetwork, refreshAccount } = useSorokit();
   onCapture({ connectWallet, disconnectWallet, switchNetwork, refreshAccount });
+  return null;
+};
+
+const ReportErrorCaptureProbe = ({
+  onCapture,
+}: {
+  onCapture: (
+    reportError: NonNullable<ReturnType<typeof useSorokit>["reportError"]>,
+  ) => void;
+}) => {
+  const { reportError } = useSorokit();
+  if (reportError) onCapture(reportError);
   return null;
 };
 
@@ -233,6 +246,136 @@ describe("SorokitProvider", () => {
       expect(screen.getByTestId("error")).toHaveTextContent("Failed to fetch balances");
       expect(screen.getByTestId("account")).toHaveTextContent("100");
     });
+  });
+
+  it("preserves successful account data when only the balances refresh fails", async () => {
+    renderWithProvider(<TestComponent />, { client: mockClient });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("Connect"));
+    });
+    expect(screen.getByTestId("address")).toHaveTextContent("GABC");
+    await waitFor(() => {
+      expect(screen.getByTestId("isLoadingAccount")).toHaveTextContent("false");
+    });
+    expect(screen.getByTestId("balances")).toHaveTextContent("1");
+
+    mockClient.account.getAccount = vi.fn().mockResolvedValue({
+      data: { sequence: "101" },
+      error: null,
+    });
+    mockClient.account.getBalances = vi.fn().mockResolvedValue({
+      data: null,
+      error: "Balance refresh failed",
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("Refresh"));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("error")).toHaveTextContent("Balance refresh failed");
+      expect(screen.getByTestId("account")).toHaveTextContent("101");
+      expect(screen.getByTestId("balances")).toHaveTextContent("1");
+      expect(screen.getByTestId("errorHistoryCount")).toHaveTextContent("1");
+    });
+  });
+
+  it("warns when an unknown error source falls back to the account error slot", async () => {
+    let reportError:
+      | NonNullable<ReturnType<typeof useSorokit>["reportError"]>
+      | undefined;
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      renderWithProvider(
+        <>
+          <TestComponent />
+          <ReportErrorCaptureProbe
+            onCapture={(fn) => {
+              reportError = fn;
+            }}
+          />
+        </>,
+        { client: mockClient },
+      );
+
+      await act(async () => {
+        reportError?.("RPC endpoint unavailable", "rpc");
+      });
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        'SorokitProvider: unknown error source "rpc"; defaulting to account error.',
+        "RPC endpoint unavailable",
+      );
+      expect(screen.getByTestId("error")).toHaveTextContent("RPC endpoint unavailable");
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("does not start a refresh from a callback captured after unmount", async () => {
+    let refreshAccount: (() => Promise<void>) | undefined;
+    const { unmount } = renderWithProvider(
+      <>
+        <TestComponent />
+        <CallbackRefTestComponent
+          onCapture={({ refreshAccount: captured }) => {
+            refreshAccount = captured as () => Promise<void>;
+          }}
+        />
+      </>,
+      { client: mockClient },
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("Connect"));
+    });
+    expect(screen.getByTestId("address")).toHaveTextContent("GABC");
+
+    const getAccountSpy = vi.fn();
+    mockClient.account.getAccount = getAccountSpy;
+    unmount();
+
+    await act(async () => {
+      await refreshAccount?.();
+    });
+
+    expect(getAccountSpy).not.toHaveBeenCalled();
+  });
+
+  it("does not report an error when an in-flight refresh rejects after unmount", async () => {
+    let rejectAccount: ((reason?: unknown) => void) | undefined;
+    const onError = vi.fn();
+    const { unmount } = renderWithProvider(<TestComponent />, {
+      client: mockClient,
+      onError,
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("Connect"));
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("isLoadingAccount")).toHaveTextContent("false");
+    });
+
+    mockClient.account.getAccount = vi.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectAccount = reject;
+        }),
+    );
+    act(() => {
+      fireEvent.click(screen.getByText("Refresh"));
+    });
+    expect(screen.getByTestId("isLoadingAccount")).toHaveTextContent("true");
+
+    unmount();
+    await act(async () => {
+      rejectAccount?.(new Error("late failure"));
+    });
+
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it("clears error from previous session on reconnect", async () => {
@@ -1555,21 +1698,26 @@ describe("SorokitProvider", () => {
     it("stops polling once the detection window elapses", async () => {
       vi.useFakeTimers();
       const setSpy = vi.spyOn(window, "setInterval");
-      renderWithProvider(<DetectedWalletsProbe />, { client: mockClient });
+      try {
+        renderWithProvider(<DetectedWalletsProbe />, { client: mockClient });
 
-      expect(setSpy).toHaveBeenCalled();
+        expect(setSpy).toHaveBeenCalled();
 
-      await act(async () => {
-        vi.advanceTimersByTime(200 * 12);
-      });
+        await act(async () => {
+          vi.advanceTimersByTime(200 * 12);
+        });
 
-      // Injecting after the poll window is up is not detected without an event.
-      await act(async () => {
-        (window as unknown as Record<string, unknown>).xbull = {};
-        vi.advanceTimersByTime(200 * 12);
-      });
+        // Injecting after the poll window is up is not detected without an event.
+        await act(async () => {
+          (window as unknown as Record<string, unknown>).xbull = {};
+          vi.advanceTimersByTime(200 * 12);
+        });
 
-      expect(screen.getByTestId("detected-wallets")).toHaveTextContent("");
+        expect(screen.getByTestId("detected-wallets")).toHaveTextContent("");
+      } finally {
+        setSpy.mockRestore();
+        vi.useRealTimers();
+      }
     });
   });
 
@@ -1680,4 +1828,182 @@ describe("SorokitProvider", () => {
       expect(getClient()).toBe(switchedClient);
     });
   });
+
+  describe("initial network status validation (#1105)", () => {
+    const StatusProbe = () => {
+      const { network, networkStatus, networkStatusWarning, error } =
+        useSorokit();
+      return (
+        <div>
+          <div data-testid="network">{network?.name ?? "none"}</div>
+          <div data-testid="network-status">{networkStatus ?? "none"}</div>
+          <div data-testid="network-warning">
+            {networkStatusWarning ?? "none"}
+          </div>
+          <div data-testid="error">{error ?? "none"}</div>
+        </div>
+      );
+    };
+
+    const networkClient = (status?: string) =>
+      ({
+        ...mockClient,
+        network: {
+          getNetwork: vi
+            .fn()
+            .mockResolvedValue({
+              data: { name: "mainnet", status },
+              error: null,
+            }),
+          switchNetwork: vi.fn().mockImplementation(async (param) => ({
+            data: {
+              name: typeof param === "string" ? param : param.name,
+              status: "online",
+            },
+            error: null,
+          })),
+        },
+      }) as unknown as ReturnType<typeof getClient>;
+
+    beforeEach(() => {
+      window.localStorage.clear();
+    });
+
+    it("does not warn when the network status is online", async () => {
+      const onError = vi.fn();
+      renderWithProvider(<StatusProbe />, {
+        client: networkClient("online"),
+        onError,
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId("network-status")).toHaveTextContent("online");
+      });
+      expect(screen.getByTestId("network-warning")).toHaveTextContent("none");
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it("warns when the initial network is degraded", async () => {
+      const onError = vi.fn();
+      renderWithProvider(<StatusProbe />, {
+        client: networkClient("degraded"),
+        onError,
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId("network-status")).toHaveTextContent(
+          "degraded",
+        );
+      });
+      expect(screen.getByTestId("network-warning")).toHaveTextContent(
+        /degraded/i,
+      );
+      expect(screen.getByTestId("error")).toHaveTextContent(/degraded/i);
+      expect(onError).toHaveBeenCalledWith(
+        expect.stringMatching(/degraded/i),
+        "network",
+      );
+    });
+
+    it("warns when the initial network is offline", async () => {
+      const onError = vi.fn();
+      renderWithProvider(<StatusProbe />, {
+        client: networkClient("offline"),
+        onError,
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId("network-status")).toHaveTextContent(
+          "offline",
+        );
+      });
+      expect(screen.getByTestId("network-warning")).toHaveTextContent(/offline/i);
+      expect(onError).toHaveBeenCalledWith(
+        expect.stringMatching(/offline/i),
+        "network",
+      );
+    });
+
+    it("does not warn when the network reports no status", async () => {
+      const onError = vi.fn();
+      renderWithProvider(<StatusProbe />, {
+        client: networkClient(undefined),
+        onError,
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId("network-status")).toHaveTextContent(
+          "unknown",
+        );
+      });
+      expect(screen.getByTestId("network-warning")).toHaveTextContent("none");
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it("shows a banner warning with switch options for a degraded network", async () => {
+      const client = networkClient("degraded");
+      renderWithProvider(
+        <>
+          <StatusProbe />
+          <NetworkStatusBanner />
+        </>,
+        { client },
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId("network-status-banner")).toBeInTheDocument();
+      });
+      expect(screen.getByTestId("network-status-banner")).toHaveAttribute(
+        "data-status",
+        "degraded",
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent(/degraded/i);
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Switch to Testnet" }),
+        );
+      });
+
+      expect(client.network.switchNetwork).toHaveBeenCalledWith("testnet");
+      await waitFor(() => {
+        expect(screen.getByTestId("network")).toHaveTextContent("testnet");
+        expect(
+          screen.queryByTestId("network-status-banner"),
+        ).not.toBeInTheDocument();
+      });
+    });
+
+    it("clears the init warning after switching to an online network", async () => {
+      const client = networkClient("offline");
+      renderWithProvider(
+        <>
+          <StatusProbe />
+          <NetworkStatusBanner />
+        </>,
+        { client },
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId("network-warning")).toHaveTextContent(
+          /offline/i,
+        );
+      });
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Switch to Testnet" }),
+        );
+      });
+
+      await waitFor(() => {
+        expect(client.network.switchNetwork).toHaveBeenCalledWith("testnet");
+        expect(screen.getByTestId("network-warning")).toHaveTextContent("none");
+        expect(
+          screen.queryByTestId("network-status-banner"),
+        ).not.toBeInTheDocument();
+      });
+    });
+  });
 });
+

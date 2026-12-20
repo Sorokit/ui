@@ -1,9 +1,17 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSorokit } from "@/context/useSorokit";
 import type { GroupedTransaction, Operation, TimelineGroup } from "@/lib/client";
 import { getClient } from "@/lib/client";
+import {
+  ACTIVITY_API,
+  createActivityClient,
+  timelineErrorHandler,
+  timelineHandler,
+  timelinePendingHandler,
+} from "@/test/msw/activity";
+import { server } from "@/test/msw/server";
 
 import { ActivityTimeline } from "./ActivityTimeline";
 
@@ -59,22 +67,30 @@ function makeTimelineGroups(count = 3): TimelineGroup[] {
   }));
 }
 
+// Activity data is served over a real fetch round-trip by MSW (#1292) rather
+// than an instantly-resolved vi.fn(), so every assertion on loaded data has to
+// wait for it with waitFor()/findBy*. Requests without a handler fail the test,
+// which guarantees no real network call is ever made.
 function mockGetTimeline(data: TimelineGroup[], total: number) {
-  vi.mocked(getClient).mockReturnValue({
-    operation: {
-      getTimeline: vi.fn().mockResolvedValue({ data, error: null, total }),
-      getOperations: vi.fn().mockResolvedValue({ data: null, error: null }),
-    },
-  } as unknown as ReturnType<typeof getClient>);
+  server.use(timelineHandler(data, total));
 }
 
 function mockGetTimelineError(errorMsg: string) {
-  vi.mocked(getClient).mockReturnValue({
-    operation: {
-      getTimeline: vi.fn().mockResolvedValue({ data: null, error: errorMsg, total: 0 }),
-      getOperations: vi.fn().mockResolvedValue({ data: null, error: errorMsg }),
-    },
-  } as unknown as ReturnType<typeof getClient>);
+  server.use(timelineErrorHandler(errorMsg));
+}
+
+/** Records every timeline request MSW serves during the current test. */
+function trackTimelineRequests() {
+  const urls: URL[] = [];
+  const listener = ({ request }: { request: Request }) => {
+    const url = new URL(request.url);
+    if (url.pathname.endsWith("/activity")) urls.push(url);
+  };
+  server.events.on("request:start", listener);
+  return {
+    urls,
+    stop: () => server.events.removeListener("request:start", listener),
+  };
 }
 
 const DEFAULT_CONTEXT = {
@@ -88,8 +104,23 @@ const DEFAULT_CONTEXT = {
 };
 
 describe("ActivityTimeline", () => {
+  beforeAll(() => {
+    server.listen({ onUnhandledRequest: "error" });
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getClient).mockReturnValue(
+      createActivityClient() as unknown as ReturnType<typeof getClient>,
+    );
+  });
+
+  afterEach(() => {
+    server.resetHandlers();
+  });
+
+  afterAll(() => {
+    server.close();
   });
 
   it("renders 'Connect your wallet' when not connected", () => {
@@ -98,15 +129,15 @@ describe("ActivityTimeline", () => {
       isConnected: false,
       address: null,
     } as unknown as ReturnType<typeof useSorokit>);
-    vi.mocked(getClient).mockReturnValue({
-      operation: { getTimeline: vi.fn(), getOperations: vi.fn() },
-    } as unknown as ReturnType<typeof getClient>);
+    const requests = trackTimelineRequests();
 
     render(<ActivityTimeline />);
     expect(screen.getByText(/connect your wallet/i)).toBeInTheDocument();
+    expect(requests.urls).toHaveLength(0);
+    requests.stop();
   });
 
-  it("renders the 'Activity Timeline' heading", () => {
+  it("renders the 'Activity Timeline' heading", async () => {
     vi.mocked(useSorokit).mockReturnValue(
       DEFAULT_CONTEXT as unknown as ReturnType<typeof useSorokit>,
     );
@@ -114,6 +145,29 @@ describe("ActivityTimeline", () => {
 
     render(<ActivityTimeline />);
     expect(screen.getByText("Activity Timeline")).toBeInTheDocument();
+    // Let the in-flight fetch settle inside the test rather than after it.
+    expect(await screen.findByText("No activity yet")).toBeInTheDocument();
+  });
+
+  it("fetches the first page of activity for the connected address through MSW", async () => {
+    vi.mocked(useSorokit).mockReturnValue(
+      DEFAULT_CONTEXT as unknown as ReturnType<typeof useSorokit>,
+    );
+    mockGetTimeline(makeTimelineGroups(1), 2);
+    const requests = trackTimelineRequests();
+
+    render(<ActivityTimeline />);
+    await waitFor(() => {
+      expect(screen.getByText("Success")).toBeInTheDocument();
+    });
+
+    expect(requests.urls).toHaveLength(1);
+    const [url] = requests.urls;
+    expect(url.origin).toBe(ACTIVITY_API);
+    expect(url.pathname).toBe(`/accounts/${DEFAULT_CONTEXT.address}/activity`);
+    expect(url.searchParams.get("page")).toBe("1");
+    expect(url.searchParams.get("limit")).toBe("10");
+    requests.stop();
   });
 
   it("shows 'No activity yet' when there are no transactions", async () => {
@@ -151,12 +205,7 @@ describe("ActivityTimeline", () => {
     vi.mocked(useSorokit).mockReturnValue(
       DEFAULT_CONTEXT as unknown as ReturnType<typeof useSorokit>,
     );
-    vi.mocked(getClient).mockReturnValue({
-      operation: {
-        getTimeline: vi.fn().mockReturnValue(new Promise(() => {})),
-        getOperations: vi.fn().mockReturnValue(new Promise(() => {})),
-      },
-    } as unknown as ReturnType<typeof getClient>);
+    server.use(timelinePendingHandler);
 
     render(<ActivityTimeline />);
     expect(screen.getByText("Activity Timeline")).toBeInTheDocument();
@@ -174,7 +223,7 @@ describe("ActivityTimeline", () => {
       for (const group of groups) {
         expect(
           screen.getByText(
-            new Date(group.date).toLocaleDateString("en-US", {
+            new Date(`${group.date}T00:00:00`).toLocaleDateString("en-US", {
               weekday: "long",
               month: "long",
               day: "numeric",
@@ -197,7 +246,7 @@ describe("ActivityTimeline", () => {
     await waitFor(() => {
       expect(
         screen.getByText(
-          new Date(groups[0].date).toLocaleDateString("en-US", {
+          new Date(`${groups[0].date}T00:00:00`).toLocaleDateString("en-US", {
             weekday: "long",
             month: "long",
             day: "numeric",
@@ -285,21 +334,18 @@ describe("ActivityTimeline", () => {
     });
   });
 
-  it("shows a Retry button in error state and calls getTimeline on click", async () => {
-    const mockTimeline = vi
-      .fn()
-      .mockResolvedValueOnce({ data: null, error: "Network error", total: 0 })
-      .mockResolvedValueOnce({ data: makeTimelineGroups(1), error: null, total: 2 });
+  it("shows a Retry button in error state and refetches the timeline on click", async () => {
+    // MSW tries handlers in order: the one-shot error answers the first
+    // request, and the retry falls through to the success handler.
+    server.use(
+      timelineErrorHandler("Network error", { once: true }),
+      timelineHandler(makeTimelineGroups(1), 2),
+    );
+    const requests = trackTimelineRequests();
 
     vi.mocked(useSorokit).mockReturnValue(
       DEFAULT_CONTEXT as unknown as ReturnType<typeof useSorokit>,
     );
-    vi.mocked(getClient).mockReturnValue({
-      operation: {
-        getTimeline: mockTimeline,
-        getOperations: vi.fn(),
-      },
-    } as unknown as ReturnType<typeof getClient>);
 
     render(<ActivityTimeline />);
     await waitFor(() => {
@@ -308,8 +354,21 @@ describe("ActivityTimeline", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /retry/i }));
     await waitFor(() => {
-      expect(mockTimeline).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("Success")).toBeInTheDocument();
     });
+    expect(screen.queryByText("Failed to load activity")).not.toBeInTheDocument();
+    expect(requests.urls).toHaveLength(2);
+    requests.stop();
+  });
+
+  it("surfaces a network failure as an error state", async () => {
+    server.use(timelineErrorHandler("Service unavailable", { status: 503 }));
+    vi.mocked(useSorokit).mockReturnValue(
+      DEFAULT_CONTEXT as unknown as ReturnType<typeof useSorokit>,
+    );
+
+    render(<ActivityTimeline />);
+    expect(await screen.findByText("Service unavailable")).toBeInTheDocument();
   });
 
   it("toggles the filter panel when the Filters button is clicked", async () => {
@@ -633,7 +692,10 @@ describe("ActivityTimeline", () => {
     function isoDateDaysAgo(daysAgo: number): string {
       const d = new Date();
       d.setDate(d.getDate() - daysAgo);
-      return d.toISOString().slice(0, 10);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
     }
 
     it("labels today's group as 'Today' instead of the full date", async () => {
@@ -687,7 +749,7 @@ describe("ActivityTimeline", () => {
 
       render(<ActivityTimeline />);
       await waitFor(() => {
-        const expectedLabel = new Date(longAgo).toLocaleDateString("en-US", {
+        const expectedLabel = new Date(`${longAgo}T00:00:00`).toLocaleDateString("en-US", {
           weekday: "long",
           month: "long",
           day: "numeric",

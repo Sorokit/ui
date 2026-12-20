@@ -97,6 +97,7 @@
     "eslint-plugin-simple-import-sort": "^13.0.0",
     "globals": "^17.5.0",
     "jsdom": "^29.1.1",
+    "msw": "^2.15.0",
     "size-limit": "^12.1.0",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.58.2",
@@ -108,7 +109,7 @@
     {
       "name": "ES module (gzip)",
       "path": "dist/index.js",
-      "limit": "150 kB",
+      "limit": "175 kB",
       "ignore": [
         "react",
         "react-dom",
@@ -123,7 +124,7 @@
     {
       "name": "CommonJS (gzip)",
       "path": "dist/index.cjs",
-      "limit": "150 kB",
+      "limit": "175 kB",
       "ignore": [
         "react",
         "react-dom",

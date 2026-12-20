@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import type {
   AccountData,
   Balance,
@@ -8,6 +9,11 @@ import type {
   SorokitClient,
 } from "@/lib/client";
 import { initClient } from "@/lib/client";
+import {
+  getNetworkStatusWarning,
+  normalizeNetworkStatus,
+} from "@/lib/network-status";
+import { readSnapshot, writeSnapshot } from "@/lib/offline-cache";
 
 import { SorokitContext, type SorokitProviderProps } from "./SorokitContext";
 
@@ -97,6 +103,16 @@ export function SorokitProvider({
     detectInjectedWallets(),
   );
 
+  // #1163 - offline mode. `isCached` is true while the account/balances on
+  // screen came from the local snapshot rather than a live response.
+  const isOnline = useOnlineStatus();
+  const [isCached, setIsCached] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const networkKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    networkKeyRef.current = network?.name ?? null;
+  }, [network]);
+
   const error = accountError ?? networkError ?? walletError ?? null;
 
   const onErrorRef = useRef(onError);
@@ -175,8 +191,12 @@ export function SorokitProvider({
   // swallowed instead of surfacing as an unhandled promise rejection.
   const accountRequestRef = useRef<AbortController | null>(null);
 
+  const isMountedRef = useRef(true);
+
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       accountRequestRef.current?.abort();
       accountRequestRef.current = null;
     };
@@ -200,6 +220,10 @@ export function SorokitProvider({
       } else if (source === "wallet") {
         setWalletError(err);
       } else {
+        console.warn(
+          `SorokitProvider: unknown error source "${source}"; defaulting to account error.`,
+          err,
+        );
         setAccountError(err);
       }
       setErrorSeverity(severity);
@@ -254,6 +278,9 @@ export function SorokitProvider({
         const resolved = restored ?? clientNet;
         if (resolved) setNetwork(resolved);
 
+        const statusWarning = getNetworkStatusWarning(resolved);
+        if (statusWarning) reportError(statusWarning, "network", "info");
+
         const nextError = restoreError ?? clientError;
         if (nextError) reportError(nextError, "network", "info");
       })();
@@ -264,6 +291,46 @@ export function SorokitProvider({
       window.clearTimeout(timerId);
     };
   }, [client, reportError]);
+
+  // #1163 - applies an account/balance response pair. Fresh data is shown and
+  // written to the offline cache; for any half that failed, the last cached
+  // copy is used instead. Returns true when cached data filled a gap.
+  const applyAccountResults = useCallback(
+    (
+      addr: string,
+      accountRes: { data: AccountData | null; error: string | null },
+      balancesRes: { data: Balance[] | null; error: string | null },
+    ): boolean => {
+      const key = networkKeyRef.current;
+      const cached = readSnapshot(key, addr);
+      let usedCache = false;
+
+      if (accountRes.data) {
+        setAccount(accountRes.data);
+      } else if (accountRes.error && cached?.account) {
+        setAccount(cached.account);
+        usedCache = true;
+      }
+      if (balancesRes.data) {
+        setBalances(balancesRes.data);
+      } else if (balancesRes.error && cached?.balances) {
+        setBalances(cached.balances);
+        usedCache = true;
+      }
+
+      if (accountRes.data || balancesRes.data) {
+        writeSnapshot(key, addr, {
+          ...(accountRes.data ? { account: accountRes.data } : {}),
+          ...(balancesRes.data ? { balances: balancesRes.data } : {}),
+        });
+      }
+
+      setIsCached(usedCache);
+      setLastSyncedAt(usedCache ? (cached?.cachedAt ?? null) : Date.now());
+      return usedCache;
+    },
+    [],
+  );
 
   // Load account when address changes
   useEffect(() => {
@@ -291,22 +358,22 @@ export function SorokitProvider({
       ])
         .then(([accountRes, balancesRes]) => {
           if (!active || controller.signal.aborted) return;
-          if (accountRes.data) setAccount(accountRes.data);
-          if (balancesRes.data) setBalances(balancesRes.data);
+          const usedCache = applyAccountResults(address, accountRes, balancesRes);
           const combined = [accountRes.error, balancesRes.error]
             .filter(Boolean)
             .join("; ");
           if (combined) setAccountError(combined);
+          const severity = usedCache ? "info" : "error";
           if (accountRes.error && balancesRes.error) {
             reportError(
               `${accountRes.error}; ${balancesRes.error}`,
               "account",
-              "error",
+              severity,
             );
           } else if (accountRes.error) {
-            reportError(accountRes.error, "account", "error");
+            reportError(accountRes.error, "account", severity);
           } else if (balancesRes.error) {
-            reportError(balancesRes.error, "account", "error");
+            reportError(balancesRes.error, "account", severity);
           }
         })
         .catch((e) => {
@@ -316,8 +383,15 @@ export function SorokitProvider({
           if (!active || controller.signal.aborted) return;
           const message =
             e instanceof Error ? e.message : "Failed to load account data";
+          // #1163 - a rejected request (typically a dropped connection) falls
+          // back to the last-known snapshot when there is one.
+          const usedCache = applyAccountResults(
+            address,
+            { data: null, error: message },
+            { data: null, error: message },
+          );
           setAccountError(message);
-          reportError(message, "account", "error");
+          reportError(message, "account", usedCache ? "info" : "error");
         })
         .finally(() => {
           if (active && !controller.signal.aborted) setIsLoadingAccount(false);
@@ -332,7 +406,7 @@ export function SorokitProvider({
       }
       window.clearTimeout(timerId);
     };
-  }, [address, client, reportError]);
+  }, [address, client, reportError, applyAccountResults]);
 
   function detectWalletName(): string | null {
     if (typeof window === "undefined") return null;
@@ -364,11 +438,15 @@ export function SorokitProvider({
     );
   }
 
-  const connectWallet = useCallback(async () => {
-    setIsConnecting(true);
-    setWalletError(null);
+  const clearError = useCallback(() => {
     setAccountError(null);
     setNetworkError(null);
+    setWalletError(null);
+  }, []);
+
+  const connectWallet = useCallback(async () => {
+    clearError();
+    setIsConnecting(true);
     try {
       const name = detectWalletName();
       setWalletName(name);
@@ -406,7 +484,7 @@ export function SorokitProvider({
     } finally {
       setIsConnecting(false);
     }
-  }, [reportError]);
+  }, [clearError, reportError]);
 
   const disconnectWallet = useCallback(async () => {
     setIsDisconnecting(true);
@@ -429,6 +507,8 @@ export function SorokitProvider({
       setIsHardware(false);
       setAccount(null);
       setBalances([]);
+      setIsCached(false);
+      setLastSyncedAt(null);
       setAccountError(null);
       setNetworkError(null);
       setWalletError(null);
@@ -490,6 +570,9 @@ export function SorokitProvider({
         setNetworkError(null);
         setNetwork(data);
 
+        const statusWarning = getNetworkStatusWarning(data);
+        if (statusWarning) reportError(statusWarning, "network", "info");
+
         // Re-point the `getClient()` singleton at the new network. Without
         // this, callers like `getClient().transaction.submit()` keep hitting
         // the previous network's endpoints after a switch.
@@ -514,6 +597,8 @@ export function SorokitProvider({
         setAddress(null);
         setAccount(null);
         setBalances([]);
+        setIsCached(false);
+        setLastSyncedAt(null);
 
         onNetworkChangeRef.current?.(data);
       }
@@ -557,14 +642,8 @@ export function SorokitProvider({
     setCustomNetworks([]);
   }, []);
 
-  const clearError = useCallback(() => {
-    setAccountError(null);
-    setNetworkError(null);
-    setWalletError(null);
-  }, []);
-
   const refreshAccount = useCallback(async () => {
-    if (!address || isRefreshingRef.current) return;
+    if (!address || isRefreshingRef.current || !isMountedRef.current) return;
     isRefreshingRef.current = true;
     setIsLoadingAccount(true);
 
@@ -580,36 +659,55 @@ export function SorokitProvider({
         clientRef.current.account.getBalances(address),
       ]);
       if (controller.signal.aborted) return;
+      const usedCache = applyAccountResults(address, accountRes, balancesRes);
+      const severity = usedCache ? "info" : "error";
+      if (controller.signal.aborted || !isMountedRef.current) return;
       if (accountRes.data) setAccount(accountRes.data);
       if (balancesRes.data) setBalances(balancesRes.data);
+
       if (accountRes.error && balancesRes.error) {
         reportError(
           `${accountRes.error}; ${balancesRes.error}`,
           "account",
-          "error",
+          severity,
         );
       } else if (accountRes.error) {
-        reportError(accountRes.error, "account", "error");
+        reportError(accountRes.error, "account", severity);
       } else if (balancesRes.error) {
-        reportError(balancesRes.error, "account", "error");
+        reportError(balancesRes.error, "account", severity);
       }
     } catch (e) {
       // Swallow a rejection for a query that has been superseded (e.g. the
       // network switched mid-refresh); surface only genuine failures.
       if (controller.signal.aborted) return;
-      reportError(
-        e instanceof Error ? e.message : "Failed to refresh account data",
-        "account",
-        "error",
+      const message =
+        e instanceof Error ? e.message : "Failed to refresh account data";
+      const usedCache = applyAccountResults(
+        address,
+        { data: null, error: message },
+        { data: null, error: message },
       );
+      if (controller.signal.aborted || !isMountedRef.current) return;
+      reportError(message, "account", usedCache ? "info" : "error");
     } finally {
       if (accountRequestRef.current === controller) {
         accountRequestRef.current = null;
       }
-      setIsLoadingAccount(false);
+      if (isMountedRef.current && !controller.signal.aborted) {
+        setIsLoadingAccount(false);
+      }
       isRefreshingRef.current = false;
     }
-  }, [address, reportError]);
+  }, [address, reportError, applyAccountResults]);
+
+  // #1163 - auto-sync: when connectivity returns, refresh so cached data is
+  // replaced by live data without the user having to do anything.
+  const wasOnlineRef = useRef(isOnline);
+  useEffect(() => {
+    const wasOnline = wasOnlineRef.current;
+    wasOnlineRef.current = isOnline;
+    if (isOnline && !wasOnline) void refreshAccount();
+  }, [isOnline, refreshAccount]);
 
   const value = useMemo(
     () => ({
@@ -628,7 +726,12 @@ export function SorokitProvider({
       balances,
       isLoadingAccount,
       refreshAccount,
+      isOffline: !isOnline,
+      isCached,
+      lastSyncedAt,
       network,
+      networkStatus: normalizeNetworkStatus(network?.status),
+      networkStatusWarning: getNetworkStatusWarning(network),
       initialNetwork,
       switchNetwork,
       isSwitchingNetwork,
@@ -644,6 +747,7 @@ export function SorokitProvider({
       errorSeverity,
       errorHistory,
       clearError,
+      reportError,
     }),
     [
       currentClient,
@@ -659,6 +763,9 @@ export function SorokitProvider({
       account,
       balances,
       refreshAccount,
+      isOnline,
+      isCached,
+      lastSyncedAt,
       network,
       initialNetwork,
       switchNetwork,
@@ -675,6 +782,7 @@ export function SorokitProvider({
       errorSeverity,
       errorHistory,
       clearError,
+      reportError,
     ],
   );
 

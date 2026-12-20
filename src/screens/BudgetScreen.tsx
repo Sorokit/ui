@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -10,7 +10,9 @@ import {
   CardTitle,
 } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
+import { PieChart, type PieSlice } from "@/components/ui/PieChart";
 import { computeBudgetBreakdown, convertXlmToUsd, formatUtcDate } from "@/lib/budget";
+import type { Transaction } from "@/lib/client";
 
 type AssetBreakdown = {
   asset: string;
@@ -27,6 +29,28 @@ const CHART_COLORS = [
   "var(--color-chart-5)",
 ];
 
+const CATEGORY_STORAGE_KEY = "sorokit-budget-categories";
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+type CategorySettings = Record<string, { name?: string; color?: string }>;
+
+function loadCategorySettings(): CategorySettings {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(CATEGORY_STORAGE_KEY) ?? "{}");
+    if (!stored || typeof stored !== "object" || Array.isArray(stored)) return {};
+
+    return Object.fromEntries(Object.entries(stored).flatMap(([type, value]) => {
+      if (!value || typeof value !== "object") return [];
+      const name = typeof value.name === "string" ? value.name.trim() || undefined : undefined;
+      const color = typeof value.color === "string" && HEX_COLOR.test(value.color)
+        ? value.color
+        : undefined;
+      return [[type, { name, color }] as const];
+    }));
+  } catch {
+    return {};
+  }
+}
+
 /** Spending at or above this share of the limit is flagged as critical. */
 const CRITICAL_THRESHOLD = 90;
 
@@ -35,6 +59,45 @@ const XLM_USD_RATE = 0.12;
 
 const DEFAULT_LIMIT = 1500;
 const DEFAULT_PERIOD_START = "2026-01-01T00:00:00Z";
+
+const DEFAULT_TRANSACTIONS: Transaction[] = [
+  {
+    hash: "mock-payment-1",
+    ledger: 1,
+    createdAt: "2026-01-01T00:00:00Z",
+    successful: true,
+    operationCount: 1,
+    feePaid: "950",
+    type: "Payment",
+  },
+  {
+    hash: "mock-payment-2",
+    ledger: 2,
+    createdAt: "2026-01-02T00:00:00Z",
+    successful: true,
+    operationCount: 1,
+    feePaid: "950",
+    type: "Payment",
+  },
+  {
+    hash: "mock-swap-1",
+    ledger: 3,
+    createdAt: "2026-01-03T00:00:00Z",
+    successful: true,
+    operationCount: 1,
+    feePaid: "230",
+    type: "Swap",
+  },
+  {
+    hash: "mock-farming-1",
+    ledger: 4,
+    createdAt: "2026-01-04T00:00:00Z",
+    successful: true,
+    operationCount: 1,
+    feePaid: "100",
+    type: "Farming Deposit",
+  },
+];
 
 /** Returns an inline error message for an invalid budget limit, or null when valid. */
 function validateBudgetLimit(raw: string): string | null {
@@ -46,7 +109,12 @@ function validateBudgetLimit(raw: string): string | null {
   return null;
 }
 
-export function BudgetScreen() {
+export interface BudgetScreenProps {
+  transactions?: Transaction[];
+}
+
+/** Displays budget limits and spending breakdowns with editable transaction categories. */
+export function BudgetScreen({ transactions }: BudgetScreenProps = {}) {
   const [period, setPeriod] = useState<"daily" | "weekly" | "monthly">(
     "monthly",
   );
@@ -68,50 +136,60 @@ export function BudgetScreen() {
     { asset: "USDC", amount: 480, percentage: 37.5 },
   ]);
 
-  const txBreakdown = computeBudgetBreakdown([
-    {
-      hash: "mock-payment-1",
-      ledger: 1,
-      createdAt: "2026-01-01T00:00:00Z",
-      successful: true,
-      operationCount: 1,
-      feePaid: "950",
-      type: "Payment",
-    },
-    {
-      hash: "mock-payment-2",
-      ledger: 2,
-      createdAt: "2026-01-02T00:00:00Z",
-      successful: true,
-      operationCount: 1,
-      feePaid: "950",
-      type: "Payment",
-    },
-    {
-      hash: "mock-swap-1",
-      ledger: 3,
-      createdAt: "2026-01-03T00:00:00Z",
-      successful: true,
-      operationCount: 1,
-      feePaid: "230",
-      type: "Swap",
-    },
-    {
-      hash: "mock-farming-1",
-      ledger: 4,
-      createdAt: "2026-01-04T00:00:00Z",
-      successful: true,
-      operationCount: 1,
-      feePaid: "100",
-      type: "Farming Deposit",
-    },
-  ]);
+  const txBreakdown = useMemo(
+    () => computeBudgetBreakdown(transactions ?? DEFAULT_TRANSACTIONS),
+    [transactions],
+  );
 
-  const txTypes = txBreakdown.categories.map((category) => ({
-    type: category.type,
-    amount: category.amount,
-    count: category.count,
-  }));
+  const [categorySettings, setCategorySettings] = useState(loadCategorySettings);
+  const [draft, setDraft] = useState<CategorySettings | null>(null);
+  const [pickerColors, setPickerColors] = useState<string[]>([]);
+  const [categoryError, setCategoryError] = useState(false);
+
+  const updateCategory = (type: string, settings: CategorySettings[string]) => {
+    setDraft((previous) => ({
+      ...previous,
+      [type]: { ...previous?.[type], ...settings },
+    }));
+  };
+
+  const saveCategories = () => {
+    if (!draft) return;
+    const saved = Object.fromEntries(Object.entries(draft).map(([type, settings]) => [
+      type,
+      { ...settings, name: settings.name?.trim() || undefined },
+    ]));
+    try {
+      localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify(saved));
+      setCategorySettings(saved);
+      setDraft(null);
+      setCategoryError(false);
+    } catch {
+      setCategoryError(true);
+    }
+  };
+
+  const pieSlices: PieSlice[] = useMemo(() => {
+    if (txBreakdown.categories.length === 0) return [];
+
+    if (txBreakdown.hasSingleLargeTransaction && txBreakdown.splitCategories) {
+      const type = txBreakdown.categories[0].type;
+      const settings = categorySettings[type];
+      return txBreakdown.splitCategories.map((item, idx) => ({
+        key: `split-${idx}`,
+        label: (settings?.name ?? type) + item.label.slice(type.length),
+        value: item.amount,
+        color: (idx === 0 ? settings?.color : undefined) ?? CHART_COLORS[idx],
+      }));
+    }
+
+    return txBreakdown.categories.map((cat, idx) => ({
+      key: cat.type,
+      label: categorySettings[cat.type]?.name ?? cat.type,
+      value: cat.amount,
+      color: categorySettings[cat.type]?.color ?? CHART_COLORS[idx % CHART_COLORS.length],
+    }));
+  }, [txBreakdown, categorySettings]);
 
   // Calculations
   const hasBudget = budgetLimit > 0;
@@ -350,6 +428,69 @@ export function BudgetScreen() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            {/* Visual PieChart */}
+            {pieSlices.length > 0 && (
+              <div
+                className="flex flex-col items-center justify-center p-2"
+                data-testid="budget-pie-chart-wrapper"
+              >
+                <PieChart
+                  slices={pieSlices}
+                  size={180}
+                  innerRadius={0.5}
+                  centerLabel={
+                    txBreakdown.hasSingleLargeTransaction ? (
+                      <span
+                        className="text-[11px] font-bold text-ink"
+                        data-testid="pie-single-large-label"
+                      >
+                        100.0%
+                      </span>
+                    ) : undefined
+                  }
+                />
+              </div>
+            )}
+
+            {/* Single Large Transaction handling (#1141) */}
+            {txBreakdown.hasSingleLargeTransaction && (
+              <div
+                role="status"
+                data-testid="single-large-tx-notice"
+                className="rounded-lg border border-line bg-surface-2 p-3 space-y-1.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-semibold text-ink">
+                    Single Large Transaction
+                  </span>
+                  <Badge variant="teal" data-testid="single-large-badge">
+                    100.0% of Spending
+                  </Badge>
+                </div>
+                <p className="text-[11px] text-ink-3">
+                  This period's budget is dominated by a single large transaction. Showing split category breakdown for visual readability.
+                </p>
+                {txBreakdown.splitCategories && (
+                  <div
+                    className="pt-2 space-y-1 border-t border-line"
+                    data-testid="split-category-display"
+                  >
+                    {txBreakdown.splitCategories.map((item, index) => (
+                      <div
+                        key={item.label}
+                        className="flex justify-between text-[11px] text-ink-2"
+                      >
+                        <span>{pieSlices[index].label}</span>
+                        <span className="font-semibold text-ink">
+                          ${item.amount} ({item.percentage}%)
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* By Asset */}
             <div className="space-y-2">
               <p className="text-[11px] font-bold text-ink-3 uppercase">
@@ -381,23 +522,65 @@ export function BudgetScreen() {
 
             {/* By Operation Type */}
             <div className="space-y-2 pt-2 border-t border-line">
-              <p className="text-[11px] font-bold text-ink-3 uppercase">
-                By Transaction Type
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-bold text-ink-3 uppercase">
+                  By Transaction Type
+                </p>
+                {draft ? (
+                  <div className="flex gap-2">
+                    <Button type="button" variant="secondary" onClick={() => {
+                      setDraft(null);
+                      setCategoryError(false);
+                    }}>
+                      Cancel
+                    </Button>
+                    <Button type="button" onClick={saveCategories}>Save</Button>
+                  </div>
+                ) : txBreakdown.categories.length > 0 && (
+                  <Button type="button" variant="secondary" onClick={(event) => {
+                    const style = getComputedStyle(event.currentTarget);
+                    setPickerColors(CHART_COLORS.map((token) => {
+                      const color = style.getPropertyValue(token.slice(4, -1)).trim();
+                      return HEX_COLOR.test(color) ? color : "#000000";
+                    }));
+                    setDraft(categorySettings);
+                  }}>
+                    Edit
+                  </Button>
+                )}
+              </div>
+              {categoryError && <p role="alert" className="text-xs text-red">Could not save category settings.</p>}
               <div className="space-y-2">
-                {txTypes.map((tx, index) => (
+                {txBreakdown.categories.map((tx, index) => (
                   <div
                     key={tx.type}
-                    className="flex justify-between items-center text-[12px]"
+                    className="flex justify-between items-center gap-2 text-[12px]"
                   >
-                    <span className="flex items-center gap-1.5 text-ink-2">
-                      <span
-                        className="w-2.5 h-2.5 rounded-sm"
-                        style={{ backgroundColor: CHART_COLORS[index % CHART_COLORS.length] }}
-                        aria-hidden="true"
-                      />
-                      {tx.type} ({tx.count} txs)
-                    </span>
+                    {draft ? (
+                      <div className="flex min-w-0 items-center gap-2">
+                        <input
+                          type="color"
+                          aria-label={`${tx.type} category color`}
+                          value={draft[tx.type]?.color ?? pickerColors[index % CHART_COLORS.length]}
+                          onChange={(event) => updateCategory(tx.type, { color: event.target.value })}
+                          className="h-8 w-9 shrink-0 cursor-pointer"
+                        />
+                        <Input
+                          aria-label={`${tx.type} category name`}
+                          value={draft[tx.type]?.name ?? tx.type}
+                          onChange={(event) => updateCategory(tx.type, { name: event.target.value })}
+                        />
+                      </div>
+                    ) : (
+                      <span className="flex items-center gap-1.5 text-ink-2">
+                        <span
+                          className="w-2.5 h-2.5 shrink-0 rounded-sm"
+                          style={{ backgroundColor: categorySettings[tx.type]?.color ?? CHART_COLORS[index % CHART_COLORS.length] }}
+                          aria-hidden="true"
+                        />
+                        {categorySettings[tx.type]?.name ?? tx.type} ({tx.count} txs)
+                      </span>
+                    )}
                     <strong className="text-ink">${tx.amount}</strong>
                   </div>
                 ))}

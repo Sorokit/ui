@@ -38,7 +38,17 @@ export interface SorokitState {
   balances: Balance[];
   isLoadingAccount: boolean;
   refreshAccount: () => Promise<void>;
+  /** True while the browser has no connectivity (#1163). */
+  isOffline?: boolean;
+  /** True when `account` / `balances` came from the offline cache (#1163). */
+  isCached?: boolean;
+  /** Epoch ms of the last successful sync of the data on screen (#1163). */
+  lastSyncedAt?: number | null;
   network: NetworkInfo | null;
+  /** Normalized status of the active network, checked on init and after switches (#1105). */
+  networkStatus?: "online" | "degraded" | "offline" | "unknown";
+  /** Human-readable warning for a non-online active network, or null when healthy (#1105). */
+  networkStatusWarning?: string | null;
   /**
    * The network the client was initialised with, captured on mount before any
    * persisted preference is applied. Compare against `network` to detect a
@@ -75,6 +85,11 @@ export interface SorokitState {
   errorSeverity?: "info" | "error";
   errorHistory: string[];
   clearError: () => void;
+  reportError?: (
+    error: string,
+    source: string,
+    severity?: "info" | "error",
+  ) => void;
 }
 
 export interface SorokitProviderProps {

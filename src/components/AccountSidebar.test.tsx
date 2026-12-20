@@ -1,9 +1,13 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SorokitProvider } from "@/context/SorokitProvider";
 import { useSorokit } from "@/context/useSorokit";
+import { I18nProvider } from "@/i18n";
 import type { Balance, SorokitClient, Transaction } from "@/lib/client";
 import { getClient } from "@/lib/client";
+import { createMockClient, MOCK_ADDRESS } from "@/lib/mock-client";
 
 import { AccountSidebar } from "./AccountSidebar";
 
@@ -12,6 +16,7 @@ vi.mock("@/context/useSorokit", () => ({
 }));
 vi.mock("@/lib/client", () => ({
   getClient: vi.fn(),
+  initClient: vi.fn(),
 }));
 
 const ADDRESS = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWNA";
@@ -49,6 +54,11 @@ async function flushTxFetch() {
   await waitFor(() => {
     expect(vi.mocked(getClient)).toHaveBeenCalled();
   });
+}
+
+/** Balance options only; the settings language <select> also renders <option>s. */
+function getBalanceOptions() {
+  return within(screen.getByRole("listbox", { name: "Account balances" })).getAllByRole("option");
 }
 
 function mockUseSorokit(overrides: Partial<ReturnType<typeof useSorokit>> = {}) {
@@ -172,6 +182,75 @@ describe("AccountSidebar", () => {
     expect(mockClose).toHaveBeenCalledTimes(1);
   });
 
+  it("closes on disconnect and reopens without the previous account data", async () => {
+    const { useSorokit: useActualSorokit } =
+      await vi.importActual<typeof import("@/context/useSorokit")>("@/context/useSorokit");
+    vi.mocked(useSorokit).mockImplementation(useActualSorokit);
+    const client = createMockClient({
+      balances: [makeBalance()],
+      history: [makeTx(1)],
+    });
+    const transactionLabel = /^Transaction .* Fee: 100 stroops$/;
+    const disconnect = vi.spyOn(client.wallet, "disconnect");
+
+    function WalletHarness() {
+      const [open, setOpen] = useState(false);
+      const { address, account, balances, connectWallet } = useActualSorokit();
+
+      return (
+        <>
+          <button onClick={() => void connectWallet()}>Connect wallet</button>
+          <button onClick={() => setOpen(true)}>Open account</button>
+          <output aria-label="Wallet data">
+            {JSON.stringify({ address, account, balances })}
+          </output>
+          <AccountSidebar open={open} onClose={() => setOpen(false)} />
+        </>
+      );
+    }
+
+    try {
+      render(
+        <SorokitProvider client={client}>
+          <WalletHarness />
+        </SorokitProvider>,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Connect wallet" }));
+      fireEvent.click(screen.getByRole("button", { name: "Open account" }));
+      expect(await screen.findByText(MOCK_ADDRESS)).toBeInTheDocument();
+      expect(await screen.findByRole("listbox", { name: "Account balances" })).toBeInTheDocument();
+      expect(await screen.findByLabelText(transactionLabel)).toBeInTheDocument();
+      const walletData = screen.getByLabelText("Wallet data");
+      expect(JSON.parse(walletData.textContent ?? "{}")).toMatchObject({
+        address: MOCK_ADDRESS,
+        account: expect.any(Object),
+        balances: [makeBalance()],
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm disconnect?" }));
+
+      expect(disconnect).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("dialog", { name: "Account details" })).not.toBeInTheDocument();
+      await waitFor(() => {
+        expect(JSON.parse(walletData.textContent ?? "{}")).toEqual({
+          address: null,
+          account: null,
+          balances: [],
+        });
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "Open account" }));
+      expect(screen.getByText(/connect your wallet/i)).toBeInTheDocument();
+      expect(screen.queryByText(MOCK_ADDRESS)).not.toBeInTheDocument();
+      expect(screen.queryByRole("listbox", { name: "Account balances" })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(transactionLabel)).not.toBeInTheDocument();
+    } finally {
+      vi.mocked(useSorokit).mockReset();
+    }
+  });
+
   it("toggles and persists the collapsed state", async () => {
     vi.mocked(useSorokit).mockReturnValue(
       mockUseSorokit({ address: ADDRESS, isConnected: true }),
@@ -272,7 +351,7 @@ describe("AccountSidebar", () => {
       render(<AccountSidebar open={true} onClose={vi.fn()} />);
       await flushTxFetch();
       expect(screen.getByText("Assets (3)")).toBeInTheDocument();
-      expect(screen.getAllByRole("option")).toHaveLength(3);
+      expect(getBalanceOptions()).toHaveLength(3);
     });
   });
 
@@ -298,7 +377,7 @@ describe("AccountSidebar", () => {
       await flushTxFetch();
       const listbox = screen.getByRole("listbox", { name: "Account balances" });
       expect(listbox).toHaveAttribute("aria-activedescendant", "balance-item-0");
-      const options = screen.getAllByRole("option");
+      const options = getBalanceOptions();
       expect(options[0]).toHaveAttribute("aria-selected", "true");
       expect(options[1]).toHaveAttribute("aria-selected", "false");
     });
@@ -309,7 +388,7 @@ describe("AccountSidebar", () => {
       const listbox = screen.getByRole("listbox", { name: "Account balances" });
       fireEvent.keyDown(listbox, { key: "ArrowDown" });
       expect(listbox).toHaveAttribute("aria-activedescendant", "balance-item-1");
-      expect(screen.getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
+      expect(getBalanceOptions()[1]).toHaveAttribute("aria-selected", "true");
     });
 
     it("moves the active descendant backward on ArrowUp, wrapping to the last item", async () => {
@@ -350,7 +429,7 @@ describe("AccountSidebar", () => {
     it("selects an item by clicking it directly", async () => {
       renderWithBalances();
       await flushTxFetch();
-      const options = screen.getAllByRole("option");
+      const options = getBalanceOptions();
       fireEvent.click(options[2]);
       expect(options[2]).toHaveAttribute("aria-selected", "true");
       expect(
@@ -380,6 +459,145 @@ describe("AccountSidebar", () => {
 
       expect(screen.queryByText("Account")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Expand account sidebar" })).toBeInTheDocument();
+    });
+  });
+
+  // ── Settings: language + biometric toggles (#1152, #1157) ───────────────
+  describe("language and biometric settings", () => {
+    it("changes and persists the active language from the settings selector", async () => {
+      vi.mocked(useSorokit).mockReturnValue(
+        mockUseSorokit({ address: ADDRESS, isConnected: true }),
+      );
+      render(
+        <I18nProvider>
+          <AccountSidebar open={true} onClose={vi.fn()} />
+        </I18nProvider>,
+      );
+      await flushTxFetch();
+
+      const selector = screen.getByLabelText("Language");
+      expect(selector).toHaveValue("en");
+      fireEvent.change(selector, { target: { value: "es" } });
+
+      expect(localStorage.getItem("sorokit_locale")).toBe("es");
+      expect(screen.getByText("Configuración")).toBeInTheDocument();
+      expect(screen.getByText("Actualizar saldos")).toBeInTheDocument();
+    });
+
+    it("disables the biometric toggle with guidance when WebAuthn is unavailable", async () => {
+      vi.mocked(useSorokit).mockReturnValue(
+        mockUseSorokit({ address: ADDRESS, isConnected: true }),
+      );
+      const win = window as unknown as { PublicKeyCredential?: unknown };
+      const original = win.PublicKeyCredential;
+      delete win.PublicKeyCredential;
+      try {
+        render(
+          <I18nProvider>
+            <AccountSidebar open={true} onClose={vi.fn()} />
+          </I18nProvider>,
+        );
+        await flushTxFetch();
+
+        expect(screen.getByLabelText("Biometric unlock")).toBeDisabled();
+        expect(
+          screen.getByText("Biometric unlock is not available in this browser."),
+        ).toBeInTheDocument();
+      } finally {
+        win.PublicKeyCredential = original;
+      }
+    });
+  });
+
+  // ── Recent-transactions error state (#1291) ─────────────────────────────
+  describe("error state", () => {
+    function mockGetHistoryImpl(getHistory: ReturnType<typeof vi.fn>) {
+      vi.mocked(getClient).mockReturnValue({
+        transaction: { getHistory },
+      } as unknown as SorokitClient);
+      return getHistory;
+    }
+
+    function renderConnected() {
+      vi.mocked(useSorokit).mockReturnValue(
+        mockUseSorokit({ address: ADDRESS, isConnected: true }),
+      );
+      return render(<AccountSidebar open={true} onClose={vi.fn()} />);
+    }
+
+    it("renders an error alert when the history request returns an error", async () => {
+      mockGetHistoryImpl(
+        vi.fn().mockResolvedValue({ data: null, error: "Horizon unavailable", total: 0 }),
+      );
+      renderConnected();
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Couldn't load recent transactions");
+      expect(screen.queryByText("No recent transactions")).not.toBeInTheDocument();
+    });
+
+    it("displays the error message from a rejected request", async () => {
+      mockGetHistoryImpl(vi.fn().mockRejectedValue(new Error("Network request failed")));
+      renderConnected();
+
+      const alert = await screen.findByRole("alert");
+      expect(within(alert).getByText("Network request failed")).toBeInTheDocument();
+    });
+
+    it("falls back to a generic message when the rejection carries none", async () => {
+      mockGetHistoryImpl(vi.fn().mockRejectedValue("boom"));
+      renderConnected();
+
+      const alert = await screen.findByRole("alert");
+      expect(within(alert).getByText("Failed to load recent transactions")).toBeInTheDocument();
+    });
+
+    it("keeps the rest of the sidebar usable while in the error state", async () => {
+      mockGetHistoryImpl(vi.fn().mockRejectedValue(new Error("Timeout")));
+      renderConnected();
+
+      await screen.findByRole("alert");
+      expect(screen.getByText(ADDRESS)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Close account sidebar" })).toBeEnabled();
+    });
+
+    it("retries the request when Retry is clicked and shows the loaded transactions", async () => {
+      const txs = [makeTx(1), makeTx(2)];
+      const getHistory = mockGetHistoryImpl(
+        vi
+          .fn()
+          .mockRejectedValueOnce(new Error("Network request failed"))
+          .mockResolvedValueOnce({ data: txs, error: null, total: txs.length }),
+      );
+      renderConnected();
+
+      const alert = await screen.findByRole("alert");
+      expect(getHistory).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+
+      await waitFor(() => expect(getHistory).toHaveBeenCalledTimes(2));
+      expect(getHistory).toHaveBeenLastCalledWith(ADDRESS, 1, 5);
+      await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+      expect(screen.queryByText("No recent transactions")).not.toBeInTheDocument();
+    });
+
+    it("shows the error again if the retry also fails", async () => {
+      const getHistory = mockGetHistoryImpl(
+        vi
+          .fn()
+          .mockRejectedValueOnce(new Error("First failure"))
+          .mockResolvedValueOnce({ data: null, error: "Second failure", total: 0 }),
+      );
+      renderConnected();
+
+      fireEvent.click(
+        within(await screen.findByRole("alert")).getByRole("button", { name: "Retry" }),
+      );
+
+      await waitFor(() => expect(getHistory).toHaveBeenCalledTimes(2));
+      expect(await screen.findByText("Second failure")).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toBeInTheDocument();
     });
   });
 });

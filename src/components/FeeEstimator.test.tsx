@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   applyFeeMultiplier,
+  DEFAULT_FEE_REFRESH_INTERVAL,
   FeeCell,
   FeeEstimator,
   MIN_NETWORK_BASE_FEE,
+  PRICES_UPDATED_NOTICE_MS,
   SURGE_FEE_THRESHOLD,
 } from "./FeeEstimator";
 
@@ -266,7 +268,44 @@ describe("FeeEstimator", { timeout: 15000 }, () => {
       vi.useRealTimers();
     });
 
-    it("pauses polling while hidden and resumes when visible again (#533)", async () => {
+    it("handles changing fee values on successive polling ticks", async () => {
+    vi.useFakeTimers();
+    const estimateFee = vi.fn()
+      .mockResolvedValueOnce({ data: { baseFee: "100", recommended: "500" }, error: null })
+      .mockResolvedValueOnce({ data: { baseFee: "200", recommended: "600" }, error: null })
+      .mockResolvedValueOnce({ data: { baseFee: "300", recommended: "900" }, error: null });
+    vi.mocked(getClient).mockReturnValue({
+      transaction: { estimateFee },
+    } as unknown as SorokitClient);
+
+    render(<FeeEstimator refreshInterval={1000} />);
+
+    // Let initial mount fetch trigger and resolve
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(estimateFee).toHaveBeenCalledTimes(1);
+
+    // First interval tick - fee changes
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(estimateFee).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("200")).toBeInTheDocument();
+    expect(screen.queryByText("500")).not.toBeInTheDocument();
+
+    // Second interval tick - fee changes again
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(estimateFee).toHaveBeenCalledTimes(3);
+    expect(screen.getByText("300")).toBeInTheDocument();
+    expect(screen.queryByText("600")).not.toBeInTheDocument();
+
+    vi.useRealTimers();
+  });
+
+  it("pauses polling while hidden and resumes when visible again (#533)", async () => {
       vi.useFakeTimers();
       const estimateFee = vi.fn().mockResolvedValue({
         data: { baseFee: "100", recommended: "500" },
@@ -769,5 +808,152 @@ describe("FeeEstimator — issue #958", () => {
       expect(applyFeeMultiplier("100", 2)).toBe("200");
       expect(applyFeeMultiplier("abc", 2)).toBe("abc");
     });
+  });
+});
+
+describe("FeeEstimator gas price polling (#1285)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function mockSequence(...fees: { baseFee: string; recommended: string }[]) {
+    const estimateFee = vi.fn();
+    for (const data of fees) {
+      estimateFee.mockResolvedValueOnce({ data, error: null });
+    }
+    // Any further polls keep returning the last fee.
+    estimateFee.mockResolvedValue({ data: fees[fees.length - 1], error: null });
+    vi.mocked(getClient).mockReturnValue({
+      transaction: { estimateFee },
+    } as unknown as SorokitClient);
+    return estimateFee;
+  }
+
+  async function flush(ms = 0) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  it("polls every 10 seconds by default", async () => {
+    expect(DEFAULT_FEE_REFRESH_INTERVAL).toBe(10_000);
+    const estimateFee = mockSequence({ baseFee: "100", recommended: "500" });
+    render(<FeeEstimator />);
+
+    await flush();
+    expect(estimateFee).toHaveBeenCalledTimes(1);
+
+    await flush(9_999);
+    expect(estimateFee).toHaveBeenCalledTimes(1);
+
+    await flush(1);
+    expect(estimateFee).toHaveBeenCalledTimes(2);
+
+    await flush(10_000);
+    expect(estimateFee).toHaveBeenCalledTimes(3);
+  });
+
+  it("uses the latest gas prices for the estimate after a poll", async () => {
+    mockSequence(
+      { baseFee: "100", recommended: "500" },
+      { baseFee: "250", recommended: "800" },
+    );
+    const onFeeLoad = vi.fn();
+    render(<FeeEstimator onFeeLoad={onFeeLoad} />);
+
+    await flush();
+    expect(screen.getByText("500")).toBeInTheDocument();
+
+    await flush(10_000);
+    expect(screen.getByText("250")).toBeInTheDocument();
+    expect(screen.getByText("800")).toBeInTheDocument();
+    expect(screen.queryByText("500")).not.toBeInTheDocument();
+    expect(onFeeLoad).toHaveBeenLastCalledWith({ baseFee: "250", recommended: "800" });
+  });
+
+  it("recomputes the speed-multiplied fee from the latest prices", async () => {
+    mockSequence(
+      { baseFee: "100", recommended: "500" },
+      { baseFee: "100", recommended: "1000" },
+    );
+    render(<FeeEstimator />);
+    await flush();
+
+    fireEvent.click(screen.getByRole("button", { name: "2.0x" }));
+    expect(screen.getByTestId("multiplied-fee")).toHaveTextContent("1000");
+
+    await flush(10_000);
+    expect(screen.getByTestId("multiplied-fee")).toHaveTextContent("2000");
+  });
+
+  it("shows a 'Prices updated' notification when a poll changes the fees", async () => {
+    mockSequence(
+      { baseFee: "100", recommended: "500" },
+      { baseFee: "200", recommended: "600" },
+    );
+    render(<FeeEstimator />);
+
+    await flush();
+    // The initial load is not an update.
+    expect(screen.queryByTestId("prices-updated")).not.toBeInTheDocument();
+
+    await flush(10_000);
+    expect(screen.getByTestId("prices-updated")).toHaveTextContent("Prices updated");
+
+    await flush(PRICES_UPDATED_NOTICE_MS);
+    expect(screen.queryByTestId("prices-updated")).not.toBeInTheDocument();
+  });
+
+  it("still hides the notification when a same-price load follows a change", async () => {
+    mockSequence(
+      { baseFee: "100", recommended: "500" },
+      { baseFee: "200", recommended: "600" },
+    );
+    render(<FeeEstimator />);
+    await flush();
+    await flush(10_000);
+    expect(screen.getByTestId("prices-updated")).toBeInTheDocument();
+
+    // Manual refresh within the notice window returns identical prices.
+    fireEvent.click(screen.getByRole("button", { name: "Refresh fee estimate" }));
+    await flush();
+    await flush(PRICES_UPDATED_NOTICE_MS);
+    expect(screen.queryByTestId("prices-updated")).not.toBeInTheDocument();
+  });
+
+  it("does not show the notification when a poll returns unchanged fees", async () => {
+    const estimateFee = mockSequence({ baseFee: "100", recommended: "500" });
+    render(<FeeEstimator />);
+
+    await flush();
+    await flush(10_000);
+    expect(estimateFee).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("prices-updated")).not.toBeInTheDocument();
+  });
+
+  it("shows the notification in the compact variant too", async () => {
+    mockSequence(
+      { baseFee: "100", recommended: "500" },
+      { baseFee: "300", recommended: "700" },
+    );
+    render(<FeeEstimator compact />);
+
+    await flush();
+    await flush(10_000);
+    expect(screen.getByTestId("prices-updated")).toBeInTheDocument();
+  });
+
+  it("does not poll when refreshInterval is 0", async () => {
+    const estimateFee = mockSequence({ baseFee: "100", recommended: "500" });
+    render(<FeeEstimator refreshInterval={0} />);
+
+    await flush();
+    await flush(30_000);
+    expect(estimateFee).toHaveBeenCalledTimes(1);
   });
 });
