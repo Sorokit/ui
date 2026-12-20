@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useOptionalToast } from "@/context/ToastContext";
 import { useSorokit } from "@/context/useSorokit";
+import { useXlmUsdPrice } from "@/hooks/useXlmUsdPrice";
 import { logAuditEvent } from "@/lib/audit-log";
 import { type NetworkInfo, type TxResult } from "@/lib/client";
 import {
@@ -257,6 +258,10 @@ export function TransactionPanel({
       setPasteError("Could not read the clipboard");
     }
   }
+
+  // USD equivalent (#1242): off by default, and nothing is fetched while hidden.
+  const [showUsd, setShowUsd] = useState(false);
+  const { price: xlmUsdPrice, failed: usdPriceFailed } = useXlmUsdPrice(showUsd);
 
   // Cancel and reset in-flight transaction or batch if the network switches mid-transaction (#1166)
   const prevNetworkRef = useRef(network?.name);
@@ -1405,6 +1410,32 @@ export function TransactionPanel({
               }
               disabled={state === "loading"}
             />
+            <div className="-mt-3 flex items-center gap-2 text-[11px] text-ink-3">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowUsd((v) => !v)}
+                aria-pressed={showUsd}
+                data-testid="toggle-usd-btn"
+              >
+                {showUsd ? "Hide USD value" : "Show USD value"}
+              </Button>
+              {showUsd && selectedAsset === "XLM" && (
+                <span data-testid="usd-equivalent">
+                  {usdPriceFailed && xlmUsdPrice === null
+                    ? "USD price unavailable"
+                    : xlmUsdPrice === null
+                      ? "Loading USD price…"
+                      : isAmountValid
+                        ? `≈ $${(parsedAmount * xlmUsdPrice).toLocaleString("en-US", {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })} USD`
+                        : `1 XLM ≈ $${xlmUsdPrice.toFixed(4)} USD`}
+                </span>
+              )}
+            </div>
             {amountDirty && exceedsSpendableBalance && (
               <Badge variant="error" dot live data-testid="balance-warning-badge">
                 Exceeds spendable balance (amount + est. fee of {estimatedFeeXlm.toFixed(7)}{" "}
