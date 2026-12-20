@@ -164,6 +164,11 @@ export function TransactionPanel({
   const [asset, setAsset] = useState("XLM");
   const [memoType, setMemoType] = useState<MemoType>("text");
   const [memo, setMemo] = useState(defaultMemo);
+  const [clearedForm, setClearedForm] = useState<{
+    dest: string;
+    amount: string;
+    memo: string;
+  } | null>(null);
   const [state, setState] = useState<State>("idle");
   const [result, setResult] = useState<TxResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -332,7 +337,18 @@ export function TransactionPanel({
     );
   }
 
+  function redoForm() {
+    if (!clearedForm) return;
+    setDest(clearedForm.dest);
+    setAmount(clearedForm.amount);
+    setMemo(clearedForm.memo);
+    setDestDirty(true);
+    setAmountDirty(true);
+    setClearedForm(null);
+  }
+
   function clearForm() {
+    if (dest || amount || memo) setClearedForm({ dest, amount, memo });
     setDest("");
     setAmount("");
     setMemo("");
@@ -1628,6 +1644,17 @@ export function TransactionPanel({
           >
             Clear Form
           </Button>
+          {clearedForm && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              onClick={redoForm}
+              data-testid="redo-form"
+            >
+              Redo
+            </Button>
+          )}
           <Button
             type="submit"
             form={formId}
