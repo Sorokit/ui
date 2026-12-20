@@ -18,6 +18,7 @@
   --color-green: #22c55e;
   --color-orange: #f97316;
   --color-red: #ef4444;
+  --color-error-fg: #ef4444;
   --color-teal: #14b8a6;
   --color-purple: #a855f7;
   --color-success-bg: rgba(34, 197, 94, 0.1);
@@ -64,6 +65,7 @@ html[data-theme="light"] {
   --color-warning-fg: #9a3412;
   --color-warning-bg: rgba(249, 115, 22, 0.12);
   --color-warning-border: rgba(154, 52, 18, 0.3);
+  --color-error-fg: #b91c12;
 }
 html[data-theme="light"] {
   color-scheme: light;
@@ -90,6 +92,7 @@ html[data-theme="light"] {
   .bg-warning-dim { background-color: var(--color-warning-bg); }
   .border-warning-dim { border-color: var(--color-warning-border); }
   .text-red { color: var(--color-red); }
+  .text-error-fg { color: var(--color-error-fg); }
   .text-teal { color: var(--color-teal); }
   .text-purple { color: var(--color-purple); }
   .bg-success-dim { background-color: var(--color-success-bg); }

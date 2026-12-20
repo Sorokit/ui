@@ -29,15 +29,31 @@ type PolymorphicComponent<
 interface BaseProps {
   className?: string;
   children?: ReactNode;
+  disabled?: boolean;
 }
 
 export const Card = forwardRef<HTMLElement, BaseProps & { as?: ElementType }>(
-  function Card({ as, className, children, ...props }, ref) {
+  function Card({ as, className, children, disabled, ...props }, ref) {
     const Component = (as ?? "div") as ElementType;
+    const classes = cn(
+      "rounded-xl border border-line bg-surface",
+      disabled && "opacity-40 pointer-events-none cursor-not-allowed aria-disabled",
+      className,
+    );
+
+    const handleClickCapture = (e: React.MouseEvent) => {
+      if (disabled) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+    };
+
     return (
       <Component
         ref={ref}
-        className={cn("rounded-xl border border-line bg-surface", className)}
+        className={classes}
+        onClickCapture={handleClickCapture}
         {...props}
       >
         {children}

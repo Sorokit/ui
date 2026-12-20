@@ -163,7 +163,11 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       <>
         <span
           aria-hidden="true"
-          className="w-3 h-3 border border-current border-t-transparent rounded-full animate-spin shrink-0"
+          className={cn(
+            "inline-flex items-center justify-center shrink-0",
+            iconSlotSizes[size],
+            "border border-current border-t-transparent rounded-full animate-spin shrink-0",
+          )}
         />
         <span className="sr-only">Loading</span>
       </>
@@ -195,7 +199,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       className,
     );
 
-    const content = asChild ? (
+    const content: React.ReactNode = asChild ? (
       children
     ) : iconOnly ? (
       // Icon-only: the spinner replaces the icon entirely.
@@ -207,8 +211,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     ) : (
       <>
         {/* Spinner occupies the leading icon slot so the label stays put. */}
-        {loading ? spinner : leftIcon ? iconSlot(leftIcon) : null}
+        {loading ? spinner : null}
         {label}
+        {leftIcon ? iconSlot(leftIcon) : null}
         {rightIcon ? iconSlot(rightIcon) : null}
       </>
     );

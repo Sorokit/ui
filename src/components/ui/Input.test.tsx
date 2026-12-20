@@ -77,7 +77,7 @@ describe("Input", () => {
     const errorText = screen.getByText("This field is required");
     
     expect(errorText).toBeInTheDocument();
-    expect(errorText.className).toContain("text-red");
+    expect(errorText.className).toContain("text-error-fg");
     expect(errorText.className).toContain("opacity-100");
   });
 
@@ -192,7 +192,7 @@ describe("Input", () => {
     
     expect(textarea.tagName).toBe("TEXTAREA");
     expect(errorText).toBeInTheDocument();
-    expect(errorText.className).toContain("text-red");
+    expect(errorText.className).toContain("text-error-fg");
     expect(errorText.className).toContain("opacity-100");
   });
 
