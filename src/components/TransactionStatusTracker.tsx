@@ -1,5 +1,6 @@
 import {
   AlertCircleIcon,
+  CheckmarkCircle01Icon,
   Copy01Icon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
@@ -455,6 +456,7 @@ export function TransactionStatusTracker({
                         <Badge variant={getStatusTone(entry.status)}>
                           {statusLabel}
                         </Badge>
+                        {entry.status === "confirmed" && <SuccessCheck />}
                         <div
                           className="text-[12px] text-ink-3"
                           data-testid={`tracker-estimated-time-${entry.hash}`}
@@ -577,6 +579,35 @@ export function TransactionStatusTracker({
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * Checkmark shown on a confirmed transaction. The ring pings once, for about two
+ * seconds, and only when the user has not asked for reduced motion.
+ */
+function SuccessCheck() {
+  const [playing, setPlaying] = useState(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPlaying(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <span
+      aria-hidden="true"
+      data-testid="success-animation"
+      className="relative inline-flex h-5 w-5 items-center justify-center text-green"
+    >
+      {playing && (
+        <span className="absolute inset-0 rounded-full bg-green opacity-30 motion-safe:animate-ping" />
+      )}
+      <HugeiconsIcon
+        icon={CheckmarkCircle01Icon}
+        size={16}
+        color="currentColor"
+        strokeWidth={1.5}
+      />
+    </span>
   );
 }
 
