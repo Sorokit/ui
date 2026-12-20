@@ -522,4 +522,25 @@ describe("Input", () => {
       expect(ref.current?.value).toBe("x");
     });
   });
+
+  describe("error styling and accessibility (#1055)", () => {
+    it("renders a filled error container, high-contrast text, and error icon", () => {
+      render(<Input id="amount" label="Amount" error="Insufficient balance" />);
+      const container = screen.getByTestId("input-error-container");
+      const icon = screen.getByTestId("input-error-icon");
+      const errorText = screen.getByText("Insufficient balance");
+
+      expect(container).toHaveAttribute("role", "alert");
+      expect(container).toHaveClass("bg-error-dim", "border-error-dim-strong", "opacity-100");
+      expect(icon).toHaveTextContent("✕");
+      expect(icon).toHaveAttribute("aria-hidden", "true");
+      expect(errorText).toHaveClass("text-red-700", "dark:text-red-200");
+    });
+
+    it("does not render the error icon when there is no error", () => {
+      render(<Input id="amount" label="Amount" hint="Enter an XLM amount" />);
+      expect(screen.queryByTestId("input-error-icon")).toBeNull();
+      expect(screen.getByTestId("input-error-container")).not.toHaveAttribute("role", "alert");
+    });
+  });
 });

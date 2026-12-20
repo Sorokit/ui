@@ -31,20 +31,29 @@ interface BaseProps {
   children?: ReactNode;
 }
 
-export const Card = forwardRef<HTMLElement, BaseProps & { as?: ElementType }>(
-  function Card({ as, className, children, ...props }, ref) {
+interface CardOwnProps extends BaseProps {
+  /** Applies hover elevation and pointer cursor to indicate a clickable card. */
+  interactive?: boolean;
+}
+
+export const Card = forwardRef<HTMLElement, CardOwnProps & { as?: ElementType }>(
+  function Card({ as, interactive, className, children, ...props }, ref) {
     const Component = (as ?? "div") as ElementType;
     return (
       <Component
         ref={ref}
-        className={cn("rounded-xl border border-line bg-surface", className)}
+        className={cn(
+          "rounded-xl border border-line bg-surface",
+          interactive && "cursor-pointer transition-shadow hover:shadow-lg",
+          className,
+        )}
         {...props}
       >
         {children}
       </Component>
     );
   },
-) as PolymorphicComponent<"div", BaseProps>;
+) as PolymorphicComponent<"div", CardOwnProps>;
 Card.displayName = "Card";
 
 export const CardHeader = forwardRef<HTMLElement, BaseProps & { as?: ElementType }>(

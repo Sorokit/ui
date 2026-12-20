@@ -28,6 +28,20 @@ describe("Card", () => {
     expect(screen.getByText("Title")).toBeInTheDocument();
     expect(screen.getByText("Body")).toBeInTheDocument();
   });
+
+  it("applies hover shadow and pointer cursor when interactive is true (#1056)", () => {
+    const { container } = render(<Card interactive>Clickable</Card>);
+    const card = container.firstElementChild;
+    expect(card).toHaveClass("hover:shadow-lg", "cursor-pointer");
+    expect(card).not.toHaveAttribute("interactive");
+  });
+
+  it("does not apply hover shadow or pointer cursor on static cards (#1056)", () => {
+    const { container } = render(<Card>Static</Card>);
+    const card = container.firstElementChild;
+    expect(card).not.toHaveClass("hover:shadow-lg");
+    expect(card).not.toHaveClass("cursor-pointer");
+  });
 });
 
 describe("CardHeader", () => {
