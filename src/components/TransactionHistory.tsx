@@ -713,7 +713,11 @@ export function TransactionHistory({
           ))}
         </div>
       ) : txs.length === 0 ? (
-        <div className="flex flex-col items-center px-5 py-10 text-center">
+        <div
+          role="status"
+          data-testid="transaction-history-empty"
+          className="flex flex-col items-center px-5 py-10 text-center"
+        >
           <div
             aria-hidden="true"
             className="mb-3 flex h-12 w-12 items-center justify-center gap-0.5 rounded-full bg-surface-2 text-ink-3"
@@ -734,6 +738,11 @@ export function TransactionHistory({
           <p className="text-[13px] font-medium text-ink">
             No transactions yet
           </p>
+          <p className="text-[12px] text-ink-3 mt-1 max-w-[280px]">
+            {startDate || endDate
+              ? "No transactions found in the selected date range."
+              : "No transactions found for this account."}
+          </p>
           {network?.name === "testnet" && (
             <a
               href="https://friendbot.stellar.org"
@@ -751,10 +760,37 @@ export function TransactionHistory({
             {filteredTxs.map((tx) => (
               <TxRow key={tx.hash} tx={tx} networkName={network?.name} />
             ))}
-            {searchActive && filteredTxs.length === 0 && !searchingAll && (
-              <p className="text-[13px] text-ink-3 text-center py-8">
-                No transactions match your search
-              </p>
+            {filteredTxs.length === 0 && !searchingAll && (
+              <div
+                role="status"
+                data-testid="transaction-history-filtered-empty"
+                className="flex flex-col items-center px-5 py-8 text-center"
+              >
+                <p className="text-[13px] font-medium text-ink">
+                  {searchActive
+                    ? "No transactions match your search"
+                    : "No transactions found"}
+                </p>
+                {!searchActive && (
+                  <p className="text-[12px] text-ink-3 mt-1">
+                    {startDate || endDate
+                      ? "Try adjusting your filters or date range."
+                      : "No transactions match the active filters."}
+                  </p>
+                )}
+                {(statusFilter !== "all" || multiOpOnly) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter("all");
+                      setMultiOpOnly(false);
+                    }}
+                    className="mt-2 text-[12px] font-medium text-brand hover:underline"
+                  >
+                    Reset filters
+                  </button>
+                )}
+              </div>
             )}
           </div>
           {filteredTxs.length > 0 && (
