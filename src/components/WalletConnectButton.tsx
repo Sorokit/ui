@@ -1,7 +1,7 @@
 import { Cancel01Icon, Logout04Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { useSorokit } from "@/context/useSorokit";
@@ -34,6 +34,7 @@ export function WalletConnectButton({ onOpenModal }: WalletConnectButtonProps = 
   const { t } = useI18n();
   const [connectModalOpen, setConnectModalOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const menuRef = useOutsideClick<HTMLDivElement>(() => {
     setDropdownOpen(false);
@@ -116,10 +117,10 @@ export function WalletConnectButton({ onOpenModal }: WalletConnectButtonProps = 
       <DropdownMenu.Root open={dropdownOpen} onOpenChange={setDropdownOpen}>
         <DropdownMenu.Trigger asChild>
           <button
+            ref={triggerRef}
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              setDropdownOpen((prev) => !prev);
             }}
             className="inline-flex items-center gap-1.5 sm:gap-2 h-8 px-2 sm:px-3.5 rounded-lg bg-surface-2 border border-line hover:border-line-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand max-w-full"
             aria-label={`Wallet connected: ${address}. ${t("wallet.manage")}`}
@@ -147,7 +148,12 @@ export function WalletConnectButton({ onOpenModal }: WalletConnectButtonProps = 
             ref={menuRef}
             align="end"
             sideOffset={6}
+            onEscapeKeyDown={() => setDropdownOpen(false)}
             onPointerDownOutside={() => setDropdownOpen(false)}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              triggerRef.current?.focus();
+            }}
             className="z-50 min-w-[180px] rounded-xl border border-line bg-surface p-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.6)] animate-in fade-in slide-in-from-top-1 duration-200"
           >
             {/* Wallet info header */}
@@ -174,6 +180,7 @@ export function WalletConnectButton({ onOpenModal }: WalletConnectButtonProps = 
             {/* Disconnect action */}
             <DropdownMenu.Item
               onSelect={() => {
+                setDropdownOpen(false);
                 void handleDisconnect();
               }}
               disabled={isDisconnecting}

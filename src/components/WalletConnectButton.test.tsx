@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSorokit } from "@/context/useSorokit";
@@ -224,7 +225,8 @@ describe("WalletConnectButton", () => {
       expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     });
 
-    it("renders DropdownMenu and toggles dropdown flow when onOpenModal is absent", () => {
+    it("renders DropdownMenu and toggles dropdown flow when onOpenModal is absent", async () => {
+      const user = userEvent.setup();
       vi.mocked(useSorokit).mockReturnValue(
         mockUseSorokit({
           isConnected: true,
@@ -242,18 +244,84 @@ describe("WalletConnectButton", () => {
       expect(addressPill).toHaveAttribute("aria-expanded", "false");
 
       // Clicking opens the dropdown menu
-      fireEvent.click(addressPill);
+      await user.click(addressPill);
       expect(addressPill).toHaveAttribute("aria-expanded", "true");
 
       const disconnectBtn = screen.getByRole("menuitem", { name: /disconnect/i });
       expect(disconnectBtn).toBeInTheDocument();
 
       // Clicking again closes the dropdown
-      fireEvent.click(addressPill);
+      await user.click(addressPill);
       expect(addressPill).toHaveAttribute("aria-expanded", "false");
       expect(
         screen.queryByRole("menuitem", { name: /disconnect/i }),
       ).not.toBeInTheDocument();
+    });
+
+    it("closes DropdownMenu on Escape and returns focus to the button (#1218)", async () => {
+      const user = userEvent.setup();
+      vi.mocked(useSorokit).mockReturnValue(
+        mockUseSorokit({
+          isConnected: true,
+          address: fullAddress,
+          disconnectWallet: mockDisconnect,
+        }),
+      );
+
+      render(<WalletConnectButton />);
+      const addressPill = screen.getByRole("button", {
+        name: `Wallet connected: ${fullAddress}. Click to manage.`,
+      });
+
+      addressPill.focus();
+      expect(addressPill).toHaveFocus();
+
+      // Open dropdown with keyboard
+      await user.keyboard("{Enter}");
+      expect(addressPill).toHaveAttribute("aria-expanded", "true");
+      expect(
+        screen.getByRole("menuitem", { name: /disconnect/i }),
+      ).toBeInTheDocument();
+
+      // Escape closes dropdown and returns focus to trigger button
+      await user.keyboard("{Escape}");
+      expect(addressPill).toHaveAttribute("aria-expanded", "false");
+      expect(
+        screen.queryByRole("menuitem", { name: /disconnect/i }),
+      ).not.toBeInTheDocument();
+      expect(addressPill).toHaveFocus();
+    });
+
+    it("closes DropdownMenu on keyboard item selection and returns focus to the button (#1218)", async () => {
+      const user = userEvent.setup();
+      vi.mocked(useSorokit).mockReturnValue(
+        mockUseSorokit({
+          isConnected: true,
+          address: fullAddress,
+          disconnectWallet: mockDisconnect,
+        }),
+      );
+
+      render(<WalletConnectButton />);
+      const addressPill = screen.getByRole("button", {
+        name: `Wallet connected: ${fullAddress}. Click to manage.`,
+      });
+
+      addressPill.focus();
+      await user.keyboard("{Enter}");
+
+      const disconnectItem = screen.getByRole("menuitem", {
+        name: /disconnect/i,
+      });
+      disconnectItem.focus();
+      await user.keyboard("{Enter}");
+
+      expect(mockDisconnect).toHaveBeenCalledTimes(1);
+      expect(addressPill).toHaveAttribute("aria-expanded", "false");
+      expect(
+        screen.queryByRole("menuitem", { name: /disconnect/i }),
+      ).not.toBeInTheDocument();
+      expect(addressPill).toHaveFocus();
     });
   });
 
@@ -276,7 +344,8 @@ describe("WalletConnectButton", () => {
       expect(mockClearError).toHaveBeenCalledTimes(1);
     });
 
-    it("renders disconnect loading state when isDisconnecting is true", () => {
+    it("renders disconnect loading state when isDisconnecting is true", async () => {
+      const user = userEvent.setup();
       vi.mocked(useSorokit).mockReturnValue(
         mockUseSorokit({
           isConnected: true,
@@ -287,7 +356,7 @@ describe("WalletConnectButton", () => {
       );
 
       render(<WalletConnectButton />);
-      fireEvent.click(screen.getByRole("button", { name: /wallet connected/i }));
+      await user.click(screen.getByRole("button", { name: /wallet connected/i }));
       expect(screen.getByText("Disconnecting…")).toBeInTheDocument();
       expect(
         screen.getByRole("menuitem", { name: /disconnect/i }),
@@ -397,6 +466,7 @@ describe("WalletConnectButton", () => {
     });
 
     it("purges cached wallet session keys from localStorage on disconnect", async () => {
+      const user = userEvent.setup();
       localStorage.setItem("sorokit_wallet_session", "test-session-token");
       localStorage.setItem("walletconnect", "wc-data");
 
@@ -409,12 +479,12 @@ describe("WalletConnectButton", () => {
       );
 
       render(<WalletConnectButton />);
-      fireEvent.click(
+      await user.click(
         screen.getByRole("button", { name: /wallet connected/i }),
       );
 
       const disconnectBtn = screen.getByRole("menuitem", { name: /disconnect/i });
-      fireEvent.click(disconnectBtn);
+      await user.click(disconnectBtn);
 
       await waitFor(() => {
         expect(mockDisconnect).toHaveBeenCalledTimes(1);
