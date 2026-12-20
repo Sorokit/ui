@@ -13,6 +13,12 @@ import { useSorokit } from "@/context/useSorokit";
 import { logAuditEvent } from "@/lib/audit-log";
 import { type NetworkInfo, type TxResult } from "@/lib/client";
 import {
+  clearTransactionDraft,
+  loadTransactionDraft,
+  saveTransactionDraft,
+  type TransactionDraft,
+} from "@/lib/transaction-draft";
+import {
   cn,
   friendlyError,
   truncateAddress,
@@ -201,6 +207,38 @@ export function TransactionPanel({
     failed: number;
   } | null>(null);
   const [batchCompleted, setBatchCompleted] = useState(false);
+
+  // Saved form draft (#1240): the stored copy is offered back once on mount and
+  // is left alone until the user recovers or discards it.
+  const [savedDraft, setSavedDraft] = useState<TransactionDraft | null>(loadTransactionDraft);
+
+  useEffect(() => {
+    if (savedDraft) return;
+    if (!destDirty && !amountDirty && memo === defaultMemo) return;
+    if (!dest && !amount && !memo) {
+      clearTransactionDraft();
+    } else {
+      saveTransactionDraft({ destination: dest, amount, memoType, memo });
+    }
+  }, [savedDraft, destDirty, amountDirty, dest, amount, memoType, memo, defaultMemo]);
+
+  function recoverDraft() {
+    if (!savedDraft) return;
+    setDest(savedDraft.destination);
+    setAmount(savedDraft.amount);
+    if (MEMO_TYPES.some((m) => m.value === savedDraft.memoType)) {
+      setMemoType(savedDraft.memoType as MemoType);
+    }
+    setMemo(savedDraft.memo);
+    setDestDirty(savedDraft.destination !== "");
+    setAmountDirty(savedDraft.amount !== "");
+    setSavedDraft(null);
+  }
+
+  function discardDraft() {
+    clearTransactionDraft();
+    setSavedDraft(null);
+  }
 
   // Cancel and reset in-flight transaction or batch if the network switches mid-transaction (#1166)
   const prevNetworkRef = useRef(network?.name);
@@ -543,6 +581,7 @@ export function TransactionPanel({
         `${amount.trim()} ${selectedAsset} to ${dest.trim()}`,
       );
       onSuccess?.(data!);
+      clearTransactionDraft();
       setDest("");
       setAmount("");
       setMemo("");
@@ -1204,6 +1243,20 @@ export function TransactionPanel({
             }}
             className="flex flex-col gap-5"
           >
+            {savedDraft && (
+              <div
+                data-testid="draft-recovery"
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12px] text-ink-2"
+              >
+                <span className="flex-1">Recover your unsaved transaction?</span>
+                <Button type="button" variant="ghost" size="sm" onClick={recoverDraft}>
+                  Recover
+                </Button>
+                <Button type="button" variant="ghost" size="sm" onClick={discardDraft}>
+                  Discard
+                </Button>
+              </div>
+            )}
             {templates.length > 0 && (
               <div className="flex items-end gap-2">
                 <div className="flex-1">
