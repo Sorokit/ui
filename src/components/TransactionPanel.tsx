@@ -13,6 +13,7 @@ import { useSorokit } from "@/context/useSorokit";
 import { useXlmUsdPrice } from "@/hooks/useXlmUsdPrice";
 import { logAuditEvent } from "@/lib/audit-log";
 import { type NetworkInfo, type TxResult } from "@/lib/client";
+import { addRecentRecipient, loadRecentRecipients } from "@/lib/recent-recipients";
 import {
   clearTransactionDraft,
   loadTransactionDraft,
@@ -262,6 +263,13 @@ export function TransactionPanel({
   // USD equivalent (#1242): off by default, and nothing is fetched while hidden.
   const [showUsd, setShowUsd] = useState(false);
   const { price: xlmUsdPrice, failed: usdPriceFailed } = useXlmUsdPrice(showUsd);
+
+  // Recent recipients (#1243): shown while the destination field has focus.
+  const [recents, setRecents] = useState<string[]>(loadRecentRecipients);
+  const [showRecents, setShowRecents] = useState(false);
+  const recentMatches = recents.filter(
+    (a) => a !== dest.trim() && a.includes(dest.trim()),
+  );
 
   // Cancel and reset in-flight transaction or batch if the network switches mid-transaction (#1166)
   const prevNetworkRef = useRef(network?.name);
@@ -604,6 +612,7 @@ export function TransactionPanel({
         `${amount.trim()} ${selectedAsset} to ${dest.trim()}`,
       );
       onSuccess?.(data!);
+      setRecents(addRecentRecipient(dest.trim()));
       clearTransactionDraft();
       setDest("");
       setAmount("");
@@ -1318,6 +1327,9 @@ export function TransactionPanel({
               label="Destination Address"
               placeholder="G..."
               value={dest}
+              autoComplete="off"
+              onFocus={() => setShowRecents(true)}
+              onBlur={() => setShowRecents(false)}
               onChange={(e) => {
                 setDest(e.target.value);
                 setDestDirty(true);
@@ -1335,6 +1347,31 @@ export function TransactionPanel({
               }
               disabled={state === "loading"}
             />
+            {showRecents && recentMatches.length > 0 && (
+              <ul
+                aria-label="Recent recipients"
+                data-testid="recent-recipients"
+                className="-mt-4 flex flex-col overflow-hidden rounded-lg border border-line bg-surface-2"
+              >
+                {recentMatches.map((addr) => (
+                  <li key={addr}>
+                    <button
+                      type="button"
+                      title={addr}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setDest(addr);
+                        setDestDirty(true);
+                        setShowRecents(false);
+                      }}
+                      className="w-full px-3 py-2 text-left font-mono text-[12px] text-ink-2 hover:bg-surface-3"
+                    >
+                      {truncateAddress(addr, 8, 8)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="-mt-3 flex items-center gap-2">
               <Button
                 type="button"
