@@ -1748,3 +1748,188 @@ describe("TransactionPanel", () => {
     }
   });
 });
+
+// ─── Issue #1255: low balance warning ─────────────────────────────────────────
+describe("TransactionPanel — low balance warning (#1255)", () => {
+  /** 100-stroop fee = 0.00001 XLM. */
+  function setup(
+    balances: { asset: string; balance: string; assetIssuer?: string }[] = [
+      { asset: "XLM", balance: "100" },
+    ],
+    feeImpl: ReturnType<typeof vi.fn> = vi
+      .fn()
+      .mockResolvedValue({ data: DEFAULT_FEE, error: null }),
+  ) {
+    const mockSubmit = vi.fn().mockResolvedValue({ data: { hash: "h1", ledger: 1 }, error: null });
+    mockGetClient(mockSubmit, feeImpl);
+    vi.mocked(useSorokit).mockReturnValue({
+      address: MOCK_SOURCE,
+      client: vi.mocked(getClient)(),
+      isConnected: true,
+      balances,
+    } as unknown as ReturnType<typeof useSorokit>);
+    return { mockSubmit, feeImpl };
+  }
+
+  async function renderPanel(props: Parameters<typeof TransactionPanel>[0] = {}, feeImpl?: ReturnType<typeof vi.fn>) {
+    render(<TransactionPanel {...props} />);
+    if (feeImpl) {
+      await waitFor(() => expect(feeImpl).toHaveBeenCalled());
+      // Let the fee estimate settle into state.
+      await act(async () => {});
+    }
+  }
+
+  function typeAmount(value: string, label = "Amount (XLM)") {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("warns with the remaining balance and the default 5 XLM threshold", async () => {
+    const { feeImpl } = setup();
+    await renderPanel({}, feeImpl);
+
+    typeAmount("95");
+
+    const warning = screen.getByTestId("low-balance-warning");
+    // 100 − 95 − 0.00001 fee
+    expect(warning).toHaveTextContent(
+      "Your remaining balance will be 4.99999 XLM (below 5 XLM)",
+    );
+    expect(warning).toHaveAttribute("role", "status");
+  });
+
+  it("does not warn when the remaining balance stays above the threshold", async () => {
+    const { feeImpl } = setup();
+    await renderPanel({}, feeImpl);
+
+    typeAmount("90");
+
+    expect(screen.queryByTestId("low-balance-warning")).not.toBeInTheDocument();
+  });
+
+  it("does not warn when the remaining balance equals the threshold exactly", async () => {
+    // Fee estimation unavailable → fee treated as 0, so 100 − 95 = 5 exactly.
+    setup(undefined, vi.fn().mockRejectedValue(new Error("offline")));
+    await renderPanel();
+
+    typeAmount("95");
+
+    expect(screen.queryByTestId("low-balance-warning")).not.toBeInTheDocument();
+  });
+
+  it("uses a custom lowBalanceThreshold", async () => {
+    const { feeImpl } = setup();
+    await renderPanel({ lowBalanceThreshold: 20 }, feeImpl);
+
+    typeAmount("85");
+    expect(screen.getByTestId("low-balance-warning")).toHaveTextContent(
+      "Your remaining balance will be 14.99999 XLM (below 20 XLM)",
+    );
+
+    typeAmount("70");
+    expect(screen.queryByTestId("low-balance-warning")).not.toBeInTheDocument();
+  });
+
+  it("supports fractional thresholds", async () => {
+    const { feeImpl } = setup();
+    await renderPanel({ lowBalanceThreshold: 1.5 }, feeImpl);
+
+    typeAmount("99");
+    expect(screen.getByTestId("low-balance-warning")).toHaveTextContent(
+      "Your remaining balance will be 0.99999 XLM (below 1.5 XLM)",
+    );
+  });
+
+  it("can be disabled with a threshold of 0", async () => {
+    const { feeImpl } = setup();
+    await renderPanel({ lowBalanceThreshold: 0 }, feeImpl);
+
+    typeAmount("99.9");
+
+    expect(screen.queryByTestId("low-balance-warning")).not.toBeInTheDocument();
+  });
+
+  it("warns when draining the account to exactly 0", async () => {
+    setup(undefined, vi.fn().mockRejectedValue(new Error("offline")));
+    await renderPanel();
+
+    typeAmount("100");
+
+    expect(screen.getByTestId("low-balance-warning")).toHaveTextContent(
+      "Your remaining balance will be 0 XLM (below 5 XLM)",
+    );
+  });
+
+  it("is a warning only and does not block submitting", async () => {
+    const { feeImpl, mockSubmit } = setup();
+    await renderPanel({}, feeImpl);
+
+    fireEvent.change(screen.getByLabelText("Destination Address"), {
+      target: { value: VALID_DEST },
+    });
+    typeAmount("97");
+
+    expect(screen.getByTestId("low-balance-warning")).toBeInTheDocument();
+    expect(screen.getByTestId("submit-transaction")).toBeEnabled();
+
+    await reviewAndConfirm();
+    await waitFor(() => expect(mockSubmit).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows the insufficient-balance error instead when the amount can't be covered", async () => {
+    const { feeImpl } = setup();
+    await renderPanel({}, feeImpl);
+
+    typeAmount("150");
+
+    expect(screen.queryByTestId("low-balance-warning")).not.toBeInTheDocument();
+    expect(screen.getByTestId("balance-warning-badge")).toBeInTheDocument();
+  });
+
+  it("does not warn before the amount field has been touched", async () => {
+    const { feeImpl } = setup();
+    await renderPanel({ defaultAmount: "99" }, feeImpl);
+
+    expect(screen.queryByTestId("low-balance-warning")).not.toBeInTheDocument();
+  });
+
+  it("does not warn for an invalid amount", async () => {
+    const { feeImpl } = setup();
+    await renderPanel({}, feeImpl);
+
+    typeAmount("99.123456789"); // too many decimals
+
+    expect(screen.queryByTestId("low-balance-warning")).not.toBeInTheDocument();
+  });
+
+  it("does not warn when sending a non-XLM asset", async () => {
+    const { feeImpl } = setup([
+      { asset: "XLM", balance: "3" },
+      { asset: "USDC", balance: "100", assetIssuer: VALID_DEST },
+    ]);
+    await renderPanel({}, feeImpl);
+
+    fireEvent.change(screen.getByLabelText("Asset"), { target: { value: "USDC" } });
+    typeAmount("99", "Amount (USDC)");
+
+    expect(screen.queryByTestId("low-balance-warning")).not.toBeInTheDocument();
+  });
+
+  it("updates the warning as the amount changes", async () => {
+    const { feeImpl } = setup();
+    await renderPanel({}, feeImpl);
+
+    typeAmount("96");
+    expect(screen.getByTestId("low-balance-warning")).toHaveTextContent("3.99999 XLM");
+
+    typeAmount("98");
+    expect(screen.getByTestId("low-balance-warning")).toHaveTextContent("1.99999 XLM");
+
+    typeAmount("10");
+    expect(screen.queryByTestId("low-balance-warning")).not.toBeInTheDocument();
+  });
+});

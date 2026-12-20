@@ -36,9 +36,13 @@ export {
   CardHeader,
   CardTitle,
 } from "./ui/Card";
+export type { IconButtonProps } from "./ui/IconButton";
+export { IconButton } from "./ui/IconButton";
 export type { InfoCellProps } from "./ui/InfoCell";
 export { InfoCell } from "./ui/InfoCell";
 export { Input } from "./ui/Input";
+export type { InputFieldProps } from "./ui/InputField";
+export { InputField } from "./ui/InputField";
 export { LabelledValue } from "./ui/LabelledValue";
 export { Separator } from "./ui/Separator";
 export {
@@ -147,6 +151,7 @@ export type {
   TransactionTemplate,
 } from "./TransactionPanel";
 export {
+  DEFAULT_LOW_BALANCE_THRESHOLD_XLM,
   loadScheduledTransactions,
   loadTemplates,
   saveScheduledTransactions,
@@ -389,3 +394,11 @@ export {
   isBiometricSupported,
   registerBiometric,
 } from "../lib/biometric";
+
+// Forms, gas input and navigation (#1286, #1287, #1288)
+export type { GasInputFieldProps, GasValidationResult, GasValidationStatus } from "./GasInputField";
+export { GasInputField, HIGH_GAS_WARNING_RATIO, validateGas } from "./GasInputField";
+export type { HeaderNavigationProps, HeaderNavItem } from "./HeaderNavigation";
+export { findActiveNavIndex, HeaderNavigation, isNavItemActive } from "./HeaderNavigation";
+export type { FormContextValue, FormFieldProps, FormProps, FormValues } from "./ui/FormField";
+export { Form, FormField, useFormContext } from "./ui/FormField";

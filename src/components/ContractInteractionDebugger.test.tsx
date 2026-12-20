@@ -148,6 +148,59 @@ describe("ContractInteractionDebugger", () => {
     expect(parsed[0].contractId).toBe("C123");
   });
 
+  it('shows "Copied" confirmation after a successful copy (#1279)', async () => {
+    render(
+      <ContractInteractionDebugger contractId="C123" method="balance" args={["GA123"]} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /show debugger/i }));
+
+    fireEvent.click(screen.getAllByRole("button", { name: /copy/i })[0]);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    });
+  });
+
+  it("falls back to execCommand('copy') when the async Clipboard API is unavailable (#1279)", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: undefined,
+    });
+    document.execCommand = vi.fn().mockReturnValue(true);
+
+    render(
+      <ContractInteractionDebugger contractId="C123" method="balance" args={["GA123"]} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /show debugger/i }));
+
+    fireEvent.click(screen.getAllByRole("button", { name: /copy/i })[0]);
+
+    await waitFor(() => {
+      expect(document.execCommand).toHaveBeenCalledWith("copy");
+      expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    });
+  });
+
+  it('never shows "Copied" when both the Clipboard API and the execCommand fallback fail (#1279)', async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+    });
+    document.execCommand = vi.fn().mockReturnValue(false);
+
+    render(
+      <ContractInteractionDebugger contractId="C123" method="balance" args={["GA123"]} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /show debugger/i }));
+
+    fireEvent.click(screen.getAllByRole("button", { name: /copy/i })[0]);
+
+    await waitFor(() => {
+      expect(navigator.clipboard.writeText).toHaveBeenCalled();
+    });
+    expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
+  });
+
   it("verifies a new invocation appends to history", () => {
     const entry = createDebuggerEntry({
       contractId: "C-NEW",

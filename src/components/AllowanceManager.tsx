@@ -6,7 +6,7 @@ import {
   Refresh01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { useSorokit } from "@/context/useSorokit";
@@ -166,6 +166,10 @@ export function AllowanceManager({ className, currentLedger }: AllowanceManagerP
   const [expanded, setExpanded] = useState<string | null>(null);
   const [processing, setProcessing] = useState<Record<string, 'increase' | 'decrease' | 'revoke' | null>>({});
   const [showNewForm, setShowNewForm] = useState(false);
+  // Issue #1294: allowance keys with a transaction in flight. Tracked in a ref
+  // (not just state) so two actions fired in the same tick can't both pass
+  // the check and submit competing approve/revoke txs for one allowance.
+  const inFlight = useRef(new Set<string>());
 
   const [sort, setSort] = useState<{ column: SortColumn; ascending: boolean; referenceTime: number } | null>(null);
 
@@ -235,6 +239,8 @@ export function AllowanceManager({ className, currentLedger }: AllowanceManagerP
 
   const handleIncrease = async (entry: AllowanceEntry) => {
     const key = `${entry.asset}-${entry.spender}`;
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
     setProcessing(prev => ({ ...prev, [key]: 'increase' }));
 
     try {
@@ -255,12 +261,15 @@ export function AllowanceManager({ className, currentLedger }: AllowanceManagerP
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to increase allowance");
     } finally {
+      inFlight.current.delete(key);
       setProcessing(prev => ({ ...prev, [key]: null }));
     }
   };
 
   const handleDecrease = async (entry: AllowanceEntry, newAmount: string) => {
     const key = `${entry.asset}-${entry.spender}`;
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
     setProcessing(prev => ({ ...prev, [key]: 'decrease' }));
 
     try {
@@ -281,12 +290,15 @@ export function AllowanceManager({ className, currentLedger }: AllowanceManagerP
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to decrease allowance");
     } finally {
+      inFlight.current.delete(key);
       setProcessing(prev => ({ ...prev, [key]: null }));
     }
   };
 
   const handleRevoke = async (entry: AllowanceEntry) => {
     const key = `${entry.asset}-${entry.spender}`;
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
     setProcessing(prev => ({ ...prev, [key]: 'revoke' }));
 
     try {
@@ -306,6 +318,7 @@ export function AllowanceManager({ className, currentLedger }: AllowanceManagerP
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to revoke allowance");
     } finally {
+      inFlight.current.delete(key);
       setProcessing(prev => ({ ...prev, [key]: null }));
     }
   };
@@ -354,6 +367,8 @@ export function AllowanceManager({ className, currentLedger }: AllowanceManagerP
     const isProcessingIncrease = processing[`${entry.asset}-${entry.spender}`] === 'increase';
     const isProcessingDecrease = processing[`${entry.asset}-${entry.spender}`] === 'decrease';
     const isProcessingRevoke = processing[`${entry.asset}-${entry.spender}`] === 'revoke';
+    // Lock every action on this allowance while any of its txs is pending.
+    const isBusy = processing[`${entry.asset}-${entry.spender}`] != null;
     const isExpanded = expanded === `${entry.asset}-${entry.spender}`;
     const tokenCode = formatAssetName(entry);
 
@@ -454,9 +469,9 @@ export function AllowanceManager({ className, currentLedger }: AllowanceManagerP
               <div className="pt-2 border-t border-line">
                 <div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-4 mb-2">ACTIONS</div>
                 <div className="flex flex-wrap gap-2">
-                  <IncreaseButton entry={entry} onIncrease={handleIncrease} processing={isProcessingIncrease} />
-                  <DecreaseDialog entry={entry} onDecrease={handleDecrease} processing={isProcessingDecrease} />
-                  <RevokeButton entry={entry} onRevoke={handleRevoke} processing={isProcessingRevoke} index={index} />
+                  <IncreaseButton entry={entry} onIncrease={handleIncrease} processing={isProcessingIncrease} disabled={isBusy} />
+                  <DecreaseDialog entry={entry} onDecrease={handleDecrease} processing={isProcessingDecrease} disabled={isBusy} />
+                  <RevokeButton entry={entry} onRevoke={handleRevoke} processing={isProcessingRevoke} disabled={isBusy} index={index} />
                 </div>
               </div>
             </div>
@@ -593,10 +608,12 @@ function IncreaseButton({
   entry,
   onIncrease,
   processing,
+  disabled = processing,
 }: {
   entry: AllowanceEntry;
   onIncrease: (entry: AllowanceEntry) => void;
   processing: boolean;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -604,7 +621,7 @@ function IncreaseButton({
         e.stopPropagation();
         onIncrease(entry);
       }}
-      disabled={processing}
+      disabled={disabled}
       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-dim hover:bg-brand text-ink transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
       title="Increase allowance"
     >
@@ -626,10 +643,12 @@ function DecreaseDialog({
   entry,
   onDecrease,
   processing,
+  disabled = processing,
 }: {
   entry: AllowanceEntry;
   onDecrease: (entry: AllowanceEntry, amount: string) => void;
   processing: boolean;
+  disabled?: boolean;
 }) {
   const [show, setShow] = useState(false);
   const [amount, setAmount] = useState('');
@@ -648,7 +667,7 @@ function DecreaseDialog({
           e.stopPropagation();
           setShow(true);
         }}
-        disabled={processing}
+        disabled={disabled}
         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-2 border border-line hover:bg-surface transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         title="Decrease allowance"
       >
@@ -725,11 +744,13 @@ function RevokeButton({
   entry,
   onRevoke,
   processing,
+  disabled = processing,
   index,
 }: {
   entry: AllowanceEntry;
   onRevoke: (entry: AllowanceEntry) => void;
   processing: boolean;
+  disabled?: boolean;
   index: number;
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -748,7 +769,7 @@ function RevokeButton({
           e.stopPropagation();
           setConfirming(true);
         }}
-        disabled={processing}
+        disabled={disabled}
         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-error-dim hover:bg-red text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         title="Revoke allowance"
       >
