@@ -511,4 +511,83 @@ describe("Sidebar", () => {
       expect(recoveryItem?.icon).not.toBe(governanceItem?.icon);
     });
   });
+
+  describe("prop-driven highlight updates (#1049)", () => {
+    it("updates highlight immediately when active prop changes programmatically", () => {
+      const { rerender } = render(
+        <Sidebar active="wallet" onNavigate={onNavigate} open={false} onClose={onClose} />,
+      );
+
+      expect(screen.getByRole("button", { name: /^wallet$/i })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+
+      rerender(
+        <Sidebar active="soroban" onNavigate={onNavigate} open={false} onClose={onClose} />,
+      );
+
+      expect(screen.getByRole("button", { name: /^wallet$/i })).not.toHaveAttribute(
+        "aria-current",
+      );
+      expect(screen.getByRole("button", { name: /^soroban$/i })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+
+      // Returning back to the initial active prop must also update the highlight
+      rerender(
+        <Sidebar active="wallet" onNavigate={onNavigate} open={false} onClose={onClose} />,
+      );
+
+      expect(screen.getByRole("button", { name: /^soroban$/i })).not.toHaveAttribute(
+        "aria-current",
+      );
+      expect(screen.getByRole("button", { name: /^wallet$/i })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+    });
+
+    it("highlights the deep-linked active section even when localStorage has another section saved", () => {
+      localStorage.setItem("sorokit-active-nav", "wallet");
+
+      render(
+        <Sidebar active="soroban" onNavigate={onNavigate} open={false} onClose={onClose} />,
+      );
+
+      expect(screen.getByRole("button", { name: /^soroban$/i })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      expect(screen.getByRole("button", { name: /^wallet$/i })).not.toHaveAttribute(
+        "aria-current",
+      );
+    });
+
+    it("updates highlight from localStorage-restored state when active prop changes", () => {
+      localStorage.setItem("sorokit-active-nav", "network");
+
+      const { rerender } = render(
+        <Sidebar active="wallet" onNavigate={onNavigate} open={false} onClose={onClose} />,
+      );
+
+      expect(screen.getByRole("button", { name: /^network$/i })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+
+      rerender(
+        <Sidebar active="transactions" onNavigate={onNavigate} open={false} onClose={onClose} />,
+      );
+
+      expect(screen.getByRole("button", { name: /^network$/i })).not.toHaveAttribute(
+        "aria-current",
+      );
+      expect(screen.getByRole("button", { name: /^transactions$/i })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+    });
+  });
 });

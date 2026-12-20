@@ -80,15 +80,24 @@ export function Sidebar({ active, onNavigate, open, onClose }: SidebarProps) {
   const { isConnected } = useSorokit();
   const sidebarRef = useRef<HTMLElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
-  const initialActive = useRef(active);
 
   // Initialize visual highlight from localStorage without firing onNavigate on mount (#850).
   // Controlled activeSection navigation (e.g. deep-linking to /soroban) must not be overridden on initial render.
   const [visualActive, setVisualActive] = useState<NavSection | string>(() => {
-    if (typeof localStorage === "undefined") return active;
+    const isDeepLink =
+      active !== "wallet" ||
+      (typeof window !== "undefined" && window.location.pathname !== "/");
+    if (isDeepLink || typeof localStorage === "undefined") return active;
     const saved = localStorage.getItem("sorokit-active-nav");
     return saved && NAV.some((item) => item.id === saved) ? saved : active;
   });
+
+  // Sync visual highlight immediately whenever the `active` prop changes (#1049).
+  const [prevActive, setPrevActive] = useState(active);
+  if (prevActive !== active) {
+    setPrevActive(active);
+    setVisualActive(active);
+  }
 
   const [collapsed, setCollapsed] = useState(() => {
     if (typeof localStorage === "undefined") return false;
@@ -99,12 +108,6 @@ export function Sidebar({ active, onNavigate, open, onClose }: SidebarProps) {
     if (typeof localStorage === "undefined") return;
     localStorage.setItem("sorokit-sidebar-collapsed", String(collapsed));
   }, [collapsed]);
-
-  useEffect(() => {
-    if (initialActive.current === active) return;
-    setVisualActive(active);
-    initialActive.current = active;
-  }, [active]);
 
   // Lock background body scroll while mobile navigation drawer is active
   useEffect(() => {
@@ -273,7 +276,13 @@ export function Sidebar({ active, onNavigate, open, onClose }: SidebarProps) {
         <div className="flex items-center justify-between px-3 h-[60px] border-b border-line shrink-0">
           <button
             type="button"
-            onClick={() => onNavigate("wallet")}
+            onClick={() => {
+              setVisualActive("wallet");
+              if (typeof localStorage !== "undefined") {
+                localStorage.setItem("sorokit-active-nav", "wallet");
+              }
+              onNavigate("wallet");
+            }}
             className="flex items-center gap-3 text-left cursor-pointer overflow-hidden"
           >
             <div className="w-8 h-8 rounded-lg bg-brand flex items-center justify-center shrink-0">
