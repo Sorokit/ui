@@ -44,7 +44,7 @@ describe("AddressDisplay", () => {
   });
 
   describe("copy operation & clipboard fallback (#604)", () => {
-    it("resets aria-label back to 'Copy address' after 2 seconds using fake timers", async () => {
+    it("disables the copy button after copy and re-enables after 1 second", async () => {
       vi.useFakeTimers();
       render(<AddressDisplay address={address} />);
       const copyBtn = screen.getByRole("button", { name: "Copy address to clipboard" });
@@ -53,13 +53,20 @@ describe("AddressDisplay", () => {
         fireEvent.click(copyBtn);
       });
       
-      expect(screen.getByRole("button", { name: "Address copied" })).toBeInTheDocument();
+      const copiedBtn = screen.getByRole("button", { name: "Address copied" });
+      expect(copiedBtn).toBeDisabled();
 
       act(() => {
-        vi.advanceTimersByTime(2000);
+        vi.advanceTimersByTime(999);
+      });
+      expect(screen.getByRole("button", { name: "Address copied" })).toBeDisabled();
+
+      act(() => {
+        vi.advanceTimersByTime(1);
       });
 
-      expect(screen.getByRole("button", { name: "Copy address to clipboard" })).toBeInTheDocument();
+      const resetBtn = screen.getByRole("button", { name: "Copy address to clipboard" });
+      expect(resetBtn).not.toBeDisabled();
       vi.useRealTimers();
     });
 
@@ -128,7 +135,7 @@ describe("AddressDisplay", () => {
 
   // ── Copied state reset (#556) ───────────────────────────────────────────
   describe("copied state reset (#556)", () => {
-    it("keeps 'Address copied' until the 2s timeout, then resets", async () => {
+    it("keeps 'Address copied' until the 1s timeout, then resets", async () => {
       vi.useFakeTimers();
       render(<AddressDisplay address={address} />);
       await act(async () => {
@@ -140,9 +147,9 @@ describe("AddressDisplay", () => {
         screen.getByRole("button", { name: "Address copied" }),
       ).toBeInTheDocument();
 
-      // Still copied just before the 2s window elapses…
+      // Still copied just before the 1s window elapses…
       act(() => {
-        vi.advanceTimersByTime(1999);
+        vi.advanceTimersByTime(999);
       });
       expect(
         screen.getByRole("button", { name: "Address copied" }),
@@ -159,7 +166,7 @@ describe("AddressDisplay", () => {
       vi.useRealTimers();
     });
 
-    it("resets the 2s window when copy is triggered again mid-window", async () => {
+    it("resets the 1s window when copy is triggered again mid-window", async () => {
       vi.useFakeTimers();
       render(<AddressDisplay address={address} />);
 
@@ -167,28 +174,24 @@ describe("AddressDisplay", () => {
         fireEvent.click(screen.getByRole("button", { name: "Copy address to clipboard" }));
       });
       act(() => {
-        vi.advanceTimersByTime(1500);
+        vi.advanceTimersByTime(700);
       });
       expect(
         screen.getByRole("button", { name: "Address copied" }),
       ).toBeInTheDocument();
 
-      // Copy again — the label must stay "Address copied" for a fresh full 2s.
-      await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Address copied" }));
-      });
+      // Button is disabled while copied, so no-op click can't retrigger; wait and click after reset.
       act(() => {
-        vi.advanceTimersByTime(1500);
-      });
-      expect(
-        screen.getByRole("button", { name: "Address copied" }),
-      ).toBeInTheDocument();
-
-      act(() => {
-        vi.advanceTimersByTime(500);
+        vi.advanceTimersByTime(300);
       });
       expect(
         screen.getByRole("button", { name: "Copy address to clipboard" }),
+      ).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copy address to clipboard" }));
+      });
+      expect(
+        screen.getByRole("button", { name: "Address copied" }),
       ).toBeInTheDocument();
 
       vi.useRealTimers();
@@ -482,29 +485,31 @@ describe("AddressDisplay", () => {
   // and re-entered before the 2s timeout expired, because only the timeout
   // itself ever reset `copied`/`copyFailed`.
   describe("tooltip reset on mouse leave (#891)", () => {
-    it("resets to 'Copy address to clipboard' immediately on mouse leave, before the 2s timeout", async () => {
+    it("keeps copied/disabled state through mouse leave until the 1s timeout", async () => {
       vi.useFakeTimers();
       render(<AddressDisplay address={address} />);
 
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Copy address to clipboard" }));
       });
-      expect(screen.getByRole("button", { name: "Address copied" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Address copied" })).toBeDisabled();
 
-      // Leave well before the 2s window elapses.
       act(() => {
         vi.advanceTimersByTime(300);
       });
       fireEvent.mouseLeave(screen.getByRole("button", { name: "Address copied" }));
 
-      expect(
-        screen.getByRole("button", { name: "Copy address to clipboard" }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Address copied" })).toBeDisabled();
+
+      act(() => {
+        vi.advanceTimersByTime(700);
+      });
+      expect(screen.getByRole("button", { name: "Copy address to clipboard" })).not.toBeDisabled();
 
       vi.useRealTimers();
     });
 
-    it("shows the correct tooltip again if re-hovered and re-copied after a mouse leave", async () => {
+    it("allows a fresh copy after the disabled window ends following mouse leave", async () => {
       vi.useFakeTimers();
       render(<AddressDisplay address={address} />);
 
@@ -512,14 +517,15 @@ describe("AddressDisplay", () => {
         fireEvent.click(screen.getByRole("button", { name: "Copy address to clipboard" }));
       });
       fireEvent.mouseLeave(screen.getByRole("button", { name: "Address copied" }));
-      expect(screen.getByRole("button", { name: "Copy address to clipboard" })).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.getByRole("button", { name: "Copy address to clipboard" })).not.toBeDisabled();
 
-      // Re-entering and copying again must produce a fresh "Address copied" state,
-      // not a stale one left over from the first copy.
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Copy address to clipboard" }));
       });
-      expect(screen.getByRole("button", { name: "Address copied" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Address copied" })).toBeDisabled();
 
       vi.useRealTimers();
     });

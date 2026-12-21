@@ -45,7 +45,7 @@ const sizeConfig = {
   lg: { text: "text-[13px]", icon: 14 },
 } as const;
 
-const COPIED_RESET_MS = 2000;
+const COPIED_RESET_MS = 1000;
 const FAILED_RESET_MS = 1500;
 
 /**
@@ -116,15 +116,15 @@ export function AddressDisplay({
     }
   }
 
-  // The "Copied!"/"Copy failed" tooltip is otherwise only cleared by its 2s
-  // (or 1.5s) timeout, which is long enough that moving the cursor away and
-  // back before it elapses re-opens the tooltip still showing the stale
-  // result instead of the resting "Copy address" state. Clearing the state
-  // as soon as the cursor leaves, instead of waiting out the timer, keeps
-  // the tooltip accurate on re-hover regardless of timing.
+  // The "Copied!"/"Copy failed" tooltip is otherwise only cleared by its
+  // timeout, which is long enough that moving the cursor away and back before
+  // it elapses re-opens the tooltip still showing the stale result instead of
+  // the resting "Copy address" state. Clearing failure state on leave keeps
+  // the tooltip accurate on re-hover; copied state is left to its timer so the
+  // button stays disabled for the full feedback window.
   function resetCopyStateOnLeave() {
+    if (copied) return;
     clearResetTimer();
-    setCopied(false);
     setCopyFailed(false);
   }
 
@@ -223,6 +223,7 @@ export function AddressDisplay({
         <button
           onClick={copy}
           onMouseLeave={resetCopyStateOnLeave}
+          disabled={copied}
           aria-label={
             copyFailed
               ? "Failed to copy address"
@@ -235,7 +236,7 @@ export function AddressDisplay({
             copyFailed
               ? "text-red bg-error-dim"
               : copied
-                ? "text-green bg-success-dim"
+                ? "text-green bg-success-dim cursor-not-allowed"
                 : "text-ink-3 hover:text-ink-2 hover:bg-surface-2 opacity-50 hover:opacity-100",
           )}
         >

@@ -73,6 +73,21 @@ describe("QRCode", () => {
     expect(screen.getByText(value)).toBeInTheDocument();
   });
 
+  it("shows an error for values longer than 2953 characters and skips rendering", () => {
+    const longValue = "A".repeat(2954);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { container } = render(<QRCode value={longValue} />);
+
+    expect(screen.getByText("Value too long for QR code")).toBeInTheDocument();
+    expect(screen.getByText("Use a shorter value (2953 characters max).")).toBeInTheDocument();
+    expect(container.querySelector("canvas")).not.toBeInTheDocument();
+    expect(container.querySelector(".animate-spin")).not.toBeInTheDocument();
+    expect(QRCodeLib.toCanvas).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /download qr code/i })).not.toBeInTheDocument();
+
+    warn.mockRestore();
+  });
+
   it("renders with a default size of 160 (canvas is present at any size)", () => {
     render(<QRCode value={value} size={160} />);
     expect(document.querySelector("canvas")).toBeInTheDocument();

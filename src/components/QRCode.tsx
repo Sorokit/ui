@@ -69,6 +69,7 @@ export function QRCode({
   // a broken box. Derived rather than stored so the spinner doesn't sit
   // running while waiting on a draw that will never be attempted.
   const hasInvalidSize = !size || size <= 0;
+  const isTooLong = value.length > 2953;
 
   if (
     prevProps.value !== value ||
@@ -85,6 +86,11 @@ export function QRCode({
 
     if (hasInvalidSize) {
       console.warn("[QRCode] size must be > 0");
+      return;
+    }
+
+    if (isTooLong) {
+      console.warn("[QRCode] value exceeds maximum QR length (2953 characters)");
       return;
     }
 
@@ -129,13 +135,13 @@ export function QRCode({
     return () => {
       active = false;
     };
-  }, [value, size, canvasBackground, canvasForeground, renderError, hasInvalidSize]);
+  }, [value, size, canvasBackground, canvasForeground, renderError, hasInvalidSize, isTooLong]);
 
   // Re-encode the value as an SVG and hand it to the browser as a file. SVG
   // stays crisp at any size and is trivial to generate from the same library
   // that draws the canvas.
   const handleDownload = useCallback(async () => {
-    if (!value || hasInvalidSize) return;
+    if (!value || hasInvalidSize || isTooLong) return;
     setIsDownloading(true);
     try {
       const svg = await QRCodeLib.toString(value, {
@@ -173,6 +179,7 @@ export function QRCode({
     canvasBackground,
     canvasForeground,
     hasInvalidSize,
+    isTooLong,
     downloadFileName,
   ]);
 
@@ -186,16 +193,16 @@ export function QRCode({
         className="rounded-xl border border-line p-3 bg-[var(--color-qr-canvas-bg)] shadow-[0_4px_16px_rgba(0,0,0,0.3)] flex items-center justify-center"
         style={{ width: size + 24, height: size + 24 }}
       >
-        {renderError ? (
+        {renderError || isTooLong ? (
           <div
             className="flex flex-col items-center justify-center text-center p-2"
             style={{ width: size, height: size }}
           >
             <span className="text-[11px] text-ink-3 font-semibold mb-2">
-              Unable to generate QR code
+              {isTooLong ? "Value too long for QR code" : "Unable to generate QR code"}
             </span>
             <span className="text-[10px] text-ink-3 break-all font-mono select-all max-w-full">
-              {value}
+              {isTooLong ? "Use a shorter value (2953 characters max)." : value}
             </span>
           </div>
         ) : (
@@ -226,7 +233,7 @@ export function QRCode({
           {label}
         </figcaption>
       )}
-      {!renderError && !hasInvalidSize && (
+      {!renderError && !hasInvalidSize && !isTooLong && (
         <div className="flex items-center gap-2">
           <button
             type="button"
