@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach,describe, expect, it, vi } from "vitest";
 
 import { getClient } from "@/lib/client";
@@ -136,9 +136,11 @@ describe("TransactionHistoryTable", () => {
     render(<TransactionHistoryTable />);
     await waitFor(() => screen.getByText(/25 transactions/));
     const ledgerHeader = screen.getByText("Ledger");
+    const header = ledgerHeader.closest("th");
     fireEvent.click(ledgerHeader);
-    // First click: desc (default) toggles to asc
-    // Just verify it doesn't crash
+    expect(header).toHaveAttribute("aria-sort", "descending");
+    fireEvent.click(ledgerHeader);
+    expect(header).toHaveAttribute("aria-sort", "ascending");
   });
 
   it("CSV export button triggers download", async () => {
@@ -306,5 +308,119 @@ describe("TransactionHistoryTable", () => {
       expect(lines[1]).toContain("Failed");
       expect(lines[2]).toContain("Success");
     });
+  });
+});
+
+describe("TransactionHistoryTable column sorting (#1302)", () => {
+  // Each column orders these rows differently, so a passing assertion can only
+  // come from sorting on that column. Fees have different digit counts to tell
+  // numeric order from text order, and two rows tie on operations.
+  const sortRows = [
+    { id: "A", ledger: 300, day: 2, feePaid: "1000", operationCount: 2 },
+    { id: "B", ledger: 100, day: 4, feePaid: "200", operationCount: 5 },
+    { id: "C", ledger: 400, day: 1, feePaid: "90", operationCount: 2 },
+    { id: "D", ledger: 200, day: 3, feePaid: "500", operationCount: 1 },
+  ].map(({ id, day, ...rest }) => ({
+    ...rest,
+    hash: id.repeat(64),
+    createdAt: new Date(Date.UTC(2026, 0, day, 12)).toISOString(),
+    successful: true,
+  }));
+
+  async function renderTable(props: { pageSize?: number } = {}) {
+    vi.mocked(getClient).mockReturnValue({
+      transaction: {
+        getHistory: vi.fn().mockResolvedValue({ data: sortRows, error: null, total: 4 }),
+      },
+    } as unknown as ReturnType<typeof getClient>);
+    render(<TransactionHistoryTable {...props} />);
+    await screen.findByRole("table");
+  }
+
+  const header = (name: string) => screen.getByRole("columnheader", { name });
+
+  /** Row order in the desktop table, as one letter per row. */
+  const rowOrder = () =>
+    within(screen.getByRole("table"))
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => row.querySelector("[data-txhash]")?.textContent?.[0])
+      .join("");
+
+  it("sorts by date, newest first, before any header is clicked", async () => {
+    await renderTable();
+    expect(header("Date")).toHaveAttribute("aria-sort", "descending");
+    expect(header("Ledger")).toHaveAttribute("aria-sort", "none");
+    expect(rowOrder()).toBe("BDAC");
+  });
+
+  it.each([
+    ["Ledger", "CADB", "BDAC"],
+    ["Fee", "ADBC", "CBDA"],
+    // A and C tie on operations and keep their fetched order both ways.
+    ["Ops", "BACD", "DACB"],
+  ])(
+    "orders rows by %s descending on the first click and ascending on the second",
+    async (name, descending, ascending) => {
+      await renderTable();
+
+      fireEvent.click(header(name));
+      expect(header(name)).toHaveAttribute("aria-sort", "descending");
+      expect(rowOrder()).toBe(descending);
+
+      fireEvent.click(header(name));
+      expect(header(name)).toHaveAttribute("aria-sort", "ascending");
+      expect(rowOrder()).toBe(ascending);
+
+      fireEvent.click(header(name));
+      expect(header(name)).toHaveAttribute("aria-sort", "descending");
+      expect(rowOrder()).toBe(descending);
+    },
+  );
+
+  it("toggles the default date sort to oldest first", async () => {
+    await renderTable();
+    fireEvent.click(header("Date"));
+    expect(header("Date")).toHaveAttribute("aria-sort", "ascending");
+    expect(rowOrder()).toBe("CADB");
+  });
+
+  it("replaces the active sort when moving across several columns", async () => {
+    await renderTable();
+
+    fireEvent.click(header("Ledger"));
+    fireEvent.click(header("Ledger"));
+    expect(header("Ledger")).toHaveAttribute("aria-sort", "ascending");
+
+    // A newly picked column starts descending, whatever the last one was.
+    fireEvent.click(header("Fee"));
+    expect(header("Fee")).toHaveAttribute("aria-sort", "descending");
+    expect(header("Ledger")).toHaveAttribute("aria-sort", "none");
+    expect(header("Date")).toHaveAttribute("aria-sort", "none");
+    expect(rowOrder()).toBe("ADBC");
+
+    fireEvent.click(header("Ops"));
+    expect(header("Ops")).toHaveAttribute("aria-sort", "descending");
+    expect(header("Fee")).toHaveAttribute("aria-sort", "none");
+    expect(rowOrder()).toBe("BACD");
+
+    fireEvent.click(header("Ledger"));
+    expect(header("Ledger")).toHaveAttribute("aria-sort", "descending");
+    expect(rowOrder()).toBe("CADB");
+  });
+
+  it("sorts the whole data set, not just the visible page", async () => {
+    await renderTable({ pageSize: 2 });
+    fireEvent.click(header("Fee"));
+    expect(rowOrder()).toBe("AD");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(rowOrder()).toBe("BC");
+  });
+
+  it("does not sort when a non-sortable header is clicked", async () => {
+    await renderTable();
+    expect(header("Status")).not.toHaveAttribute("aria-sort");
+    fireEvent.click(header("Status"));
+    expect(rowOrder()).toBe("BDAC");
   });
 });
