@@ -77,8 +77,10 @@ export function Tooltip({
             side={side}
             align={align}
             sideOffset={6}
+            collisionPadding={8}
             className={cn(
-              "z-[9999] max-w-[260px] rounded-lg border border-line bg-surface-2 px-2.5 py-1.5",
+              "z-[9999] w-max max-w-[260px] max-w-[min(260px,calc(100vw-16px))] rounded-lg border border-line bg-surface-2 px-2.5 py-1.5",
+              "whitespace-normal break-words [overflow-wrap:anywhere]",
               "text-[11px] leading-relaxed text-ink shadow-lg",
               "data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in",
               "data-[state=closed]:animate-out data-[state=closed]:fade-out",
