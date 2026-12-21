@@ -50,6 +50,11 @@ const SettingsScreen = lazy(() =>
 const SorobanScreen = lazy(() =>
   import("@/screens/SorobanScreen").then((m) => ({ default: m.SorobanScreen })),
 );
+const StakingDashboard = lazy(() =>
+  import("@/components/StakingDashboard").then((m) => ({
+    default: m.StakingDashboard,
+  })),
+);
 const TransactionsScreen = lazy(() =>
   import("@/screens/TransactionsScreen").then((m) => ({
     default: m.TransactionsScreen,
@@ -70,6 +75,7 @@ const SCREENS: Record<NavSection, ComponentType> = {
   recovery: RecoveryScreen,
   charts: ChartingScreen,
   portfolio: PortfolioAnalyticsScreen,
+  staking: StakingDashboard,
   farming: YieldFarmingScreen,
   budget: BudgetScreen,
   nfts: NFTScreen,
@@ -86,6 +92,7 @@ const SCREEN_LABELS: Record<NavSection, string> = {
   recovery: "Recovery",
   charts: "Charts",
   portfolio: "Portfolio Analytics",
+  staking: "Staking",
   farming: "Yield Farming",
   budget: "Budget",
   nfts: "NFTs",

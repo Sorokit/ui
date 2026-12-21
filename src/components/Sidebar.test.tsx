@@ -404,6 +404,7 @@ describe("Sidebar", () => {
       "Recovery Assistant",
       "Advanced Charting",
       "Portfolio Analytics",
+      "Staking",
       "Yield Farming",
       "Budget Manager",
       "NFTs",

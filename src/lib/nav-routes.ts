@@ -16,6 +16,7 @@ export const SECTION_PATHS: Record<NavSection, string> = {
   recovery: "/recovery",
   charts: "/charts",
   portfolio: "/portfolio",
+  staking: "/staking",
   farming: "/farming",
   budget: "/budget",
   nfts: "/nfts",
@@ -27,6 +28,12 @@ const PATH_TO_SECTION: Record<string, NavSection> = Object.fromEntries(
   Object.entries(SECTION_PATHS).map(([section, path]) => [path, section]),
 ) as Record<string, NavSection>;
 
+/**
+ * Section for a URL path. Trailing slashes and letter case are ignored so that
+ * `/staking/` or `/Staking` still reach the right screen; a path that matches
+ * no section falls back to Wallet.
+ */
 export function sectionForPath(pathname: string): NavSection {
-  return PATH_TO_SECTION[pathname] ?? "wallet";
+  const normalized = pathname.toLowerCase().replace(/\/+$/, "") || "/";
+  return PATH_TO_SECTION[normalized] ?? "wallet";
 }
