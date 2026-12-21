@@ -112,6 +112,64 @@ describe("resolveIpfsUrl", () => {
   });
 });
 
+describe("gateway URLs (#1310)", () => {
+  it.each([
+    ["ipfs.io", `https://ipfs.io/ipfs/${CID_V1}/meta.json`],
+    ["Cloudflare", `https://cloudflare-ipfs.com/ipfs/${CID_V1}/meta.json`],
+    ["dedicated Pinata", `https://acme.mypinata.cloud/ipfs/${CID_V1}/meta.json?token=abc`],
+    ["local node", `http://localhost:8080/ipfs/${CID_V1}/meta.json`],
+    ["dweb.link subdomain", `https://${CID_V1}.ipfs.dweb.link/meta.json`],
+    ["w3s.link subdomain", `https://${CID_V1}.ipfs.w3s.link/meta.json?download=1#x`],
+    ["local subdomain", `http://${CID_V1}.ipfs.localhost:8080/meta.json`],
+  ])("parses a %s URL", (_name, url) => {
+    expect(parseIpfsUri(url)).toEqual({ cid: CID_V1, path: "meta.json" });
+    expect(ipfsContentPath(url)).toBe(`${CID_V1}/meta.json`);
+  });
+
+  it("parses gateway URLs without a sub-path", () => {
+    expect(parseIpfsUri(`https://ipfs.io/ipfs/${CID_V0}`)).toEqual({ cid: CID_V0, path: "" });
+    expect(parseIpfsUri(`https://${CID_V1}.ipfs.dweb.link`)).toEqual({ cid: CID_V1, path: "" });
+    expect(parseIpfsUri(`https://${CID_V1}.ipfs.dweb.link/?a=1`)).toEqual({
+      cid: CID_V1,
+      path: "",
+    });
+  });
+
+  it("rejects look-alikes", () => {
+    expect(parseIpfsUri("https://ipfs.io/ipfs/not-a-cid")).toBeNull();
+    expect(parseIpfsUri("https://docs.ipfs.tech/concepts")).toBeNull();
+    expect(parseIpfsUri(`https://example.com?u=/ipfs/${CID_V1}`)).toBeNull();
+    expect(parseIpfsUri(`ftp://ipfs.io/ipfs/${CID_V1}`)).toBeNull();
+  });
+
+  it("tries the given gateway first, query included, then the public ones", () => {
+    const url = `https://acme.mypinata.cloud/ipfs/${CID_V1}/1.png?token=abc`;
+    expect(resolveIpfsUrl(url)).toBe(url);
+    expect(resolveIpfsUrls(url)).toEqual([
+      url,
+      ...IPFS_GATEWAYS.map((gateway) => `${gateway}${CID_V1}/1.png`),
+    ]);
+  });
+
+  it("does not try the same public gateway twice", () => {
+    const url = `${IPFS_GATEWAYS[1]}${CID_V1}`;
+    const urls = resolveIpfsUrls(url);
+    expect(urls[0]).toBe(url);
+    expect(urls).toHaveLength(IPFS_GATEWAYS.length);
+    expect(new Set(urls).size).toBe(urls.length);
+  });
+
+  it("fails over from a dead gateway URL when fetching", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("", { status: 504 }))
+      .mockResolvedValueOnce(new Response("ok", { status: 200 }));
+    const res = await fetchIpfsResource(`https://${CID_V1}.ipfs.w3s.link/1.png`, { fetchImpl });
+    expect(await res.text()).toBe("ok");
+    expect(fetchImpl.mock.calls[1][0]).toBe(`${IPFS_GATEWAYS[0]}${CID_V1}/1.png`);
+  });
+});
+
 describe("fetchIpfsResource", () => {
   const uri = `ipfs://${CID_V1}/metadata.json`;
 

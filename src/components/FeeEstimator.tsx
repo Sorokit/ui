@@ -34,6 +34,12 @@ export function applyFeeMultiplier(fee: string, multiplier: number): string {
   return String(Math.ceil((stroops * tenths) / 10));
 }
 
+/** Default gas price polling interval (#1285): fees refresh every 10 seconds. */
+export const DEFAULT_FEE_REFRESH_INTERVAL = 10_000;
+
+/** How long the "Prices updated" notice stays visible after a price change. */
+export const PRICES_UPDATED_NOTICE_MS = 3_000;
+
 export interface FeeData {
   baseFee: string;
   recommended: string;
@@ -41,7 +47,10 @@ export interface FeeData {
 
 interface FeeEstimatorProps {
   className?: string;
-  /** Auto-refresh interval in ms. 0 = no refresh. */
+  /**
+   * Auto-refresh interval in ms. Defaults to 10 000 (#1285) so the estimate
+   * never goes stale while the user is preparing a transaction. 0 = no refresh.
+   */
   refreshInterval?: number;
   /** Compact single-line display variant. */
   compact?: boolean;
@@ -60,7 +69,7 @@ interface FeeEstimatorProps {
 
 export function FeeEstimator({
   className,
-  refreshInterval = 0,
+  refreshInterval = DEFAULT_FEE_REFRESH_INTERVAL,
   compact,
   onFeeLoad,
   customFee: customFeeProp,
@@ -129,9 +138,44 @@ export function FeeEstimator({
     }
   }, [fee]);
 
+  // Issue #1285: tell the user when a poll brings in different gas prices, so
+  // they know the estimate they are looking at is the latest one. The first
+  // load is not an "update", and neither is a poll returning identical fees.
+  // Every load yields a new `fee` object even when the values are identical,
+  // so the hide timer lives in a ref: tying it to the effect cleanup would
+  // cancel it on the next same-price poll and leave the notice stuck.
+  const lastFeeRef = useRef<FeeData | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [pricesUpdated, setPricesUpdated] = useState(false);
+  useEffect(() => {
+    if (!fee) return;
+    const prev = lastFeeRef.current;
+    lastFeeRef.current = fee;
+    if (
+      prev &&
+      (prev.baseFee !== fee.baseFee || prev.recommended !== fee.recommended)
+    ) {
+      setPricesUpdated(true);
+      if (noticeTimerRef.current !== null) clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = setTimeout(() => {
+        noticeTimerRef.current = null;
+        setPricesUpdated(false);
+      }, PRICES_UPDATED_NOTICE_MS);
+    }
+  }, [fee]);
+  useEffect(
+    () => () => {
+      if (noticeTimerRef.current !== null) clearTimeout(noticeTimerRef.current);
+    },
+    [],
+  );
+
   const load = useCallback(async () => {
-    await hookLoad();
-  }, [hookLoad]);
+    const loaded = await hookLoad();
+    // `fee` keeps its identity when prices are unchanged, so the effect above
+    // won't run; still report a refresh the user asked for.
+    if (loaded && loaded === fee) onFeeLoadRef.current?.(loaded);
+  }, [hookLoad, fee]);
 
   // Register a cancel callback so `resetTransactionWatchers` can stop polling
   // on network switch (#715) and unmount (#861).
@@ -199,6 +243,7 @@ export function FeeEstimator({
           ) : fee ? (
             <span className="inline-flex items-center gap-2 text-[11px] text-ink">
               {compactContent}
+              {pricesUpdated && <PricesUpdatedNotice />}
               {isSurge && (
                 <span role="alert">
                   <Badge variant="warning">Surge pricing</Badge>
@@ -259,6 +304,11 @@ export function FeeEstimator({
             ) : fee ? (
               <>
                 {isSurge && <SurgeWarning baseFee={baseFeeStroops} />}
+                {pricesUpdated && (
+                  <div className="mb-3">
+                    <PricesUpdatedNotice />
+                  </div>
+                )}
                 <div className="flex items-center gap-4">
                   <FeeCell
                     label="Base Fee"
@@ -362,6 +412,14 @@ export function FeeEstimator({
         </>
       )}
     </div>
+  );
+}
+
+function PricesUpdatedNotice() {
+  return (
+    <span role="status" data-testid="prices-updated">
+      <Badge variant="primary">Prices updated</Badge>
+    </span>
   );
 }
 

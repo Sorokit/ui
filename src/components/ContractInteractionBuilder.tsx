@@ -90,6 +90,10 @@ export interface ContractInteractionBuilderProps {
     xdr: string;
     authEntries: AuthEntryReview[];
   }) => void;
+  /** Set by the parent while a previously-generated call is still being
+   *  submitted asynchronously (e.g. signing/sending). Keeps the submit
+   *  button disabled until the parent clears it. */
+  isSubmitting?: boolean;
 }
 
 /** The `address`-typed arguments of a method, in declaration order, each
@@ -371,6 +375,7 @@ export function ContractInteractionBuilder({
   contractSpec,
   onInvoke,
   onParamsReady,
+  isSubmitting: isSubmittingProp = false,
 }: ContractInteractionBuilderProps) {
   const externalSpec = externalSpecProp ?? contractSpec;
   const titleId = useId();
@@ -476,8 +481,23 @@ export function ContractInteractionBuilder({
     }
   }, [xdrPreview]);
 
+  /** Guards against firing the same call twice (e.g. a fast double-click)
+   *  before a parent-driven async submission settles. Cleared whenever the
+   *  user picks a different contract/method, since that's a new attempt. */
+  const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [prevSubmitKey, setPrevSubmitKey] = useState(
+    `${contractId}:${selectedMethod}`,
+  );
+  const submitKey = `${contractId}:${selectedMethod}`;
+  if (prevSubmitKey !== submitKey) {
+    setPrevSubmitKey(submitKey);
+    setHasSubmitted(false);
+  }
+  const isSubmitting = hasSubmitted || isSubmittingProp;
+
   const handleGenerateParams = useCallback(() => {
-    if (!contractId || !selectedMethod) return;
+    if (!contractId || !selectedMethod || isSubmitting) return;
+    setHasSubmitted(true);
     const args = activeMethod
       ? activeMethod.args.map((arg: ContractMethodArg) => argValues[arg.name] ?? "")
       : Object.values(argValues);
@@ -498,6 +518,7 @@ export function ContractInteractionBuilder({
     authEntries,
     onParamsReady,
     onInvoke,
+    isSubmitting,
   ]);
 
   const allArgsFilled = activeMethod
@@ -679,16 +700,27 @@ export function ContractInteractionBuilder({
           <button
             type="button"
             disabled={
-              !contractId || !selectedMethod || (!!activeMethod && !allArgsFilled)
+              !contractId ||
+              !selectedMethod ||
+              (!!activeMethod && !allArgsFilled) ||
+              isSubmitting
             }
+            aria-busy={isSubmitting}
             onClick={handleGenerateParams}
             className={cn(
               "w-full h-9 rounded-lg text-[13px] font-medium transition-colors",
               "bg-brand text-white hover:bg-brand-hover",
               "disabled:opacity-40 disabled:cursor-not-allowed",
+              "flex items-center justify-center gap-2",
             )}
           >
-            Generate Contract Call
+            {isSubmitting && (
+              <span
+                aria-hidden="true"
+                className="h-3.5 w-3.5 rounded-full border-2 border-white/40 border-t-white animate-spin"
+              />
+            )}
+            {isSubmitting ? "Submitting..." : "Generate Contract Call"}
           </button>
         )}
       </div>

@@ -3,6 +3,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import QRCodeLib from "qrcode";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { CopyAddressButton } from "@/components/CopyAddressButton";
 import { cn } from "@/lib/utils";
 
 function readCssColor(variable: string, fallback: string): string {
@@ -226,21 +227,28 @@ export function QRCode({
         </figcaption>
       )}
       {!renderError && !hasInvalidSize && (
-        <button
-          type="button"
-          onClick={handleDownload}
-          disabled={isDownloading}
-          aria-label={`Download QR code for ${label ?? value} as an SVG file`}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-2 px-3 h-8 text-[12px] text-ink-2 transition-colors hover:border-line-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          <HugeiconsIcon
-            icon={Download01Icon}
-            size={14}
-            color="currentColor"
-            strokeWidth={1.5}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleDownload}
+            disabled={isDownloading}
+            aria-label={`Download QR code for ${label ?? value} as an SVG file`}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-2 px-3 h-8 text-[12px] text-ink-2 transition-colors hover:border-line-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <HugeiconsIcon
+              icon={Download01Icon}
+              size={14}
+              color="currentColor"
+              strokeWidth={1.5}
+            />
+            {isDownloading ? "Preparing…" : "Download QR"}
+          </button>
+          <CopyAddressButton
+            address={value}
+            ariaLabel={`Copy ${label ?? "value"} to clipboard`}
+            size="md"
           />
-          {isDownloading ? "Preparing…" : "Download QR"}
-        </button>
+        </div>
       )}
     </figure>
   );
