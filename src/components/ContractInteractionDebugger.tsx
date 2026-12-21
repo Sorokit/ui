@@ -117,10 +117,35 @@ export function addDebugHistory(
   return next;
 }
 
-function copyToClipboard(value: string) {
-  if (typeof navigator === "undefined" || !navigator.clipboard?.writeText)
-    return Promise.resolve();
-  return navigator.clipboard.writeText(value);
+/**
+ * Returns whether the copy actually succeeded, so callers never show a
+ * "Copied" confirmation for a silent failure (#1279). Falls back to the
+ * legacy `execCommand("copy")` path when the async Clipboard API is
+ * unavailable, e.g. in non-secure contexts or older browsers.
+ */
+async function copyToClipboard(value: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      // fall through to the execCommand fallback below
+    }
+  }
+  if (typeof document === "undefined") return false;
+  const textarea = document.createElement("textarea");
+  textarea.value = value;
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  try {
+    textarea.select();
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textarea);
+  }
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -338,8 +363,8 @@ export function ContractInteractionDebugger({
   }, [stateAfter, stateBefore]);
 
   const handleCopy = async (key: string, value: string) => {
-    await copyToClipboard(value);
-    setCopiedKey(key);
+    const succeeded = await copyToClipboard(value);
+    if (succeeded) setCopiedKey(key);
     if (contractId && method) {
       const entry = createDebuggerEntry({
         contractId,

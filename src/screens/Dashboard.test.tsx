@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { NavSection } from "@/components/Sidebar";
 import { PAGE_TITLES } from "@/lib/nav-labels";
+import { SECTION_PATHS, sectionForPath } from "@/lib/nav-routes";
 
 import { Dashboard } from "./Dashboard";
 
@@ -138,6 +139,15 @@ vi.mock("@/screens/BudgetScreen", () => ({
 vi.mock("@/screens/NFTScreen", () => ({
   NFTScreen: stubScreen("nfts"),
 }));
+vi.mock("@/screens/PortfolioAnalyticsScreen", () => ({
+  PortfolioAnalyticsScreen: stubScreen("portfolio"),
+}));
+vi.mock("@/screens/SettingsScreen", () => ({
+  SettingsScreen: stubScreen("settings"),
+}));
+vi.mock("@/components/StakingDashboard", () => ({
+  StakingDashboard: stubScreen("staking"),
+}));
 vi.mock("@/components/GovernanceDashboard", () => ({
   GovernanceDashboard: stubScreen("governance"),
 }));
@@ -162,7 +172,7 @@ describe("Dashboard", () => {
       ["Send", "transactions"],
       ["Receive", "wallet"],
       ["Swap", "soroban"],
-      ["Stake", "farming"],
+      ["Stake", "staking"],
     ] as const;
 
     it.each(routes)("%s navigates to the %s screen on click", async (label, section) => {
@@ -196,9 +206,21 @@ describe("Dashboard", () => {
       screen.getByRole("button", { name: "Stake" }).focus();
       await user.keyboard("{Enter}");
 
-      expect(onSectionChange).toHaveBeenCalledWith("farming");
-      expect(await screen.findByTestId("screen-farming")).toBeInTheDocument();
+      expect(onSectionChange).toHaveBeenCalledWith("staking");
+      expect(await screen.findByTestId("screen-staking")).toBeInTheDocument();
     });
+  });
+
+  describe("route to screen mapping (#1308)", () => {
+    it.each(Object.entries(SECTION_PATHS))(
+      "%s: %s loads its own screen",
+      async (section, path) => {
+        render(<Dashboard activeSection={sectionForPath(path)} />);
+
+        expect(await screen.findByTestId(`screen-${section}`)).toBeInTheDocument();
+        expect(screen.getAllByTestId(/^screen-wrapper-/)).toHaveLength(1);
+      },
+    );
   });
 
   describe("balance summary", () => {

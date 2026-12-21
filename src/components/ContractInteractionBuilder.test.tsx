@@ -208,6 +208,86 @@ describe("ContractInteractionBuilder", () => {
     );
   });
 
+  it("disables the submit button and shows a spinner after one click, calling onInvoke only once (#1278)", () => {
+    const onParamsReady = vi.fn();
+    const onInvoke = vi.fn();
+    render(
+      <ContractInteractionBuilder
+        contractSpec={MOCK_SPEC}
+        onParamsReady={onParamsReady}
+        onInvoke={onInvoke}
+      />,
+    );
+
+    const contractInput = screen.getByRole("textbox", { name: "Contract Address" });
+    fireEvent.change(contractInput, {
+      target: { value: MOCK_SPEC.contractId },
+    });
+    const select = screen.getByRole("combobox", { name: "Method" });
+    fireEvent.change(select, { target: { value: "name" } });
+
+    const button = screen.getByRole("button", { name: /generate contract call/i });
+    fireEvent.click(button);
+
+    expect(onParamsReady).toHaveBeenCalledTimes(1);
+    expect(onInvoke).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: /submitting/i })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: /submitting/i }));
+
+    expect(onParamsReady).toHaveBeenCalledTimes(1);
+    expect(onInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-enables the submit button once a different method is selected (#1278)", () => {
+    const onParamsReady = vi.fn();
+    render(
+      <ContractInteractionBuilder
+        contractSpec={MOCK_SPEC}
+        onParamsReady={onParamsReady}
+      />,
+    );
+
+    const contractInput = screen.getByRole("textbox", { name: "Contract Address" });
+    fireEvent.change(contractInput, {
+      target: { value: MOCK_SPEC.contractId },
+    });
+    const select = screen.getByRole("combobox", { name: "Method" });
+    fireEvent.change(select, { target: { value: "name" } });
+    fireEvent.click(screen.getByRole("button", { name: /generate contract call/i }));
+
+    expect(screen.getByRole("button", { name: /submitting/i })).toBeDisabled();
+
+    fireEvent.change(select, { target: { value: "" } });
+    fireEvent.change(select, { target: { value: "name" } });
+
+    expect(
+      screen.getByRole("button", { name: /generate contract call/i }),
+    ).not.toBeDisabled();
+  });
+
+  it("stays disabled while the parent reports isSubmitting, independent of the click guard (#1278)", () => {
+    const onParamsReady = vi.fn();
+    render(
+      <ContractInteractionBuilder
+        contractSpec={MOCK_SPEC}
+        onParamsReady={onParamsReady}
+        isSubmitting
+      />,
+    );
+
+    const contractInput = screen.getByRole("textbox", { name: "Contract Address" });
+    fireEvent.change(contractInput, {
+      target: { value: MOCK_SPEC.contractId },
+    });
+    const select = screen.getByRole("combobox", { name: "Method" });
+    fireEvent.change(select, { target: { value: "name" } });
+
+    expect(screen.getByRole("button", { name: /submitting/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /submitting/i }));
+    expect(onParamsReady).not.toHaveBeenCalled();
+  });
+
   it("disables generate button when method not selected", () => {
     const onParamsReady = vi.fn();
     render(

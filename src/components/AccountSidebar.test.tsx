@@ -508,4 +508,96 @@ describe("AccountSidebar", () => {
       }
     });
   });
+
+  // ── Recent-transactions error state (#1291) ─────────────────────────────
+  describe("error state", () => {
+    function mockGetHistoryImpl(getHistory: ReturnType<typeof vi.fn>) {
+      vi.mocked(getClient).mockReturnValue({
+        transaction: { getHistory },
+      } as unknown as SorokitClient);
+      return getHistory;
+    }
+
+    function renderConnected() {
+      vi.mocked(useSorokit).mockReturnValue(
+        mockUseSorokit({ address: ADDRESS, isConnected: true }),
+      );
+      return render(<AccountSidebar open={true} onClose={vi.fn()} />);
+    }
+
+    it("renders an error alert when the history request returns an error", async () => {
+      mockGetHistoryImpl(
+        vi.fn().mockResolvedValue({ data: null, error: "Horizon unavailable", total: 0 }),
+      );
+      renderConnected();
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Couldn't load recent transactions");
+      expect(screen.queryByText("No recent transactions")).not.toBeInTheDocument();
+    });
+
+    it("displays the error message from a rejected request", async () => {
+      mockGetHistoryImpl(vi.fn().mockRejectedValue(new Error("Network request failed")));
+      renderConnected();
+
+      const alert = await screen.findByRole("alert");
+      expect(within(alert).getByText("Network request failed")).toBeInTheDocument();
+    });
+
+    it("falls back to a generic message when the rejection carries none", async () => {
+      mockGetHistoryImpl(vi.fn().mockRejectedValue("boom"));
+      renderConnected();
+
+      const alert = await screen.findByRole("alert");
+      expect(within(alert).getByText("Failed to load recent transactions")).toBeInTheDocument();
+    });
+
+    it("keeps the rest of the sidebar usable while in the error state", async () => {
+      mockGetHistoryImpl(vi.fn().mockRejectedValue(new Error("Timeout")));
+      renderConnected();
+
+      await screen.findByRole("alert");
+      expect(screen.getByText(ADDRESS)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Close account sidebar" })).toBeEnabled();
+    });
+
+    it("retries the request when Retry is clicked and shows the loaded transactions", async () => {
+      const txs = [makeTx(1), makeTx(2)];
+      const getHistory = mockGetHistoryImpl(
+        vi
+          .fn()
+          .mockRejectedValueOnce(new Error("Network request failed"))
+          .mockResolvedValueOnce({ data: txs, error: null, total: txs.length }),
+      );
+      renderConnected();
+
+      const alert = await screen.findByRole("alert");
+      expect(getHistory).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+
+      await waitFor(() => expect(getHistory).toHaveBeenCalledTimes(2));
+      expect(getHistory).toHaveBeenLastCalledWith(ADDRESS, 1, 5);
+      await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+      expect(screen.queryByText("No recent transactions")).not.toBeInTheDocument();
+    });
+
+    it("shows the error again if the retry also fails", async () => {
+      const getHistory = mockGetHistoryImpl(
+        vi
+          .fn()
+          .mockRejectedValueOnce(new Error("First failure"))
+          .mockResolvedValueOnce({ data: null, error: "Second failure", total: 0 }),
+      );
+      renderConnected();
+
+      fireEvent.click(
+        within(await screen.findByRole("alert")).getByRole("button", { name: "Retry" }),
+      );
+
+      await waitFor(() => expect(getHistory).toHaveBeenCalledTimes(2));
+      expect(await screen.findByText("Second failure")).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+    });
+  });
 });

@@ -1,9 +1,30 @@
-import { act,fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act,fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { useSorokit } from "@/context/useSorokit";
+import { RECOVERY_CODE_STORAGE_KEY } from "@/lib/recovery-code";
 
 import { RecoveryScreen } from "./RecoveryScreen";
 
+vi.mock("@/context/useSorokit", () => ({
+  useSorokit: vi.fn(),
+}));
+
+const ADDRESS = "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H";
+
+function mockWallet(address: string | null) {
+  vi.mocked(useSorokit).mockReturnValue({
+    address,
+    isConnected: address !== null,
+  } as unknown as ReturnType<typeof useSorokit>);
+}
+
 describe("RecoveryScreen", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    mockWallet(ADDRESS);
+  });
+
   it("renders Recovery Screen heading and audit panel", () => {
     render(<RecoveryScreen />);
     expect(screen.getByText("Account Recovery Assistant")).toBeInTheDocument();
@@ -103,6 +124,142 @@ describe("RecoveryScreen", () => {
         /Threshold cannot exceed total signer count \(2\)/i,
       );
       expect(saveBtn).toBeDisabled();
+    });
+  });
+
+  // ─── Issue #1256: emergency recovery code ───────────────────────────────────
+  describe("Emergency recovery code (Issue #1256)", () => {
+    const HOUR = 60 * 60 * 1000;
+    const NOW = new Date("2026-06-01T12:00:00Z");
+
+    function panel() {
+      return within(screen.getByTestId("recovery-code-panel"));
+    }
+
+    async function generate(validFor?: string) {
+      if (validFor) {
+        fireEvent.change(panel().getByLabelText("Valid for"), { target: { value: validFor } });
+      }
+      fireEvent.click(panel().getByRole("button", { name: /generate/i }));
+      return (await panel().findByTestId("recovery-code-value")).textContent!;
+    }
+
+    async function redeem(code: string) {
+      fireEvent.change(panel().getByLabelText("Recovery code"), { target: { value: code } });
+      fireEvent.click(panel().getByRole("button", { name: "Recover access" }));
+    }
+
+    beforeEach(() => {
+      // Fake only Date so WebCrypto promises still resolve normally.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(NOW);
+    });
+
+    it("generates a formatted recovery code and tells the user to save it", async () => {
+      render(<RecoveryScreen />);
+      const code = await generate();
+
+      expect(code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+      expect(panel().getByText(/save this code now/i)).toBeInTheDocument();
+      expect(panel().getByTestId("recovery-code-active")).toBeInTheDocument();
+      // Only a hash is persisted.
+      expect(localStorage.getItem(RECOVERY_CODE_STORAGE_KEY)).not.toContain(code);
+    });
+
+    it("shows when the code expires, defaulting to 24 hours", async () => {
+      render(<RecoveryScreen />);
+      await generate();
+
+      const expiry = new Date(NOW.getTime() + 24 * HOUR).toLocaleString();
+      expect(panel().getByTestId("recovery-code-expiry")).toHaveTextContent(`Valid until ${expiry}`);
+    });
+
+    it.each([
+      ["1h", 1],
+      ["7d", 7 * 24],
+    ])("supports a %s validity window", async (option, hours) => {
+      render(<RecoveryScreen />);
+      await generate(option);
+
+      const stored = JSON.parse(localStorage.getItem(RECOVERY_CODE_STORAGE_KEY)!);
+      expect(stored.expiresAt - stored.createdAt).toBe(hours * HOUR);
+    });
+
+    it("asks the user to connect a wallet before generating", () => {
+      mockWallet(null);
+      render(<RecoveryScreen />);
+
+      expect(panel().getByText(/connect your wallet to generate a recovery code/i)).toBeInTheDocument();
+      expect(panel().queryByRole("button", { name: /generate/i })).not.toBeInTheDocument();
+    });
+
+    it("recovers access with a saved code, even after the wallet disconnects", async () => {
+      const { unmount } = render(<RecoveryScreen />);
+      const code = await generate();
+      unmount();
+
+      // Extension broke: no wallet connected any more.
+      mockWallet(null);
+      render(<RecoveryScreen />);
+      await redeem(code);
+
+      const success = await panel().findByTestId("recovery-success");
+      expect(success).toHaveTextContent("Access recovered");
+      expect(success).toHaveTextContent(ADDRESS);
+      expect(localStorage.getItem(RECOVERY_CODE_STORAGE_KEY)).toBeNull();
+    });
+
+    it("rejects a code once its validity window has passed", async () => {
+      render(<RecoveryScreen />);
+      const code = await generate("1h");
+
+      vi.setSystemTime(NOW.getTime() + HOUR + 1);
+      await redeem(code);
+
+      expect(await panel().findByText(/this recovery code has expired/i)).toBeInTheDocument();
+      expect(panel().queryByTestId("recovery-success")).not.toBeInTheDocument();
+    });
+
+    it("rejects a wrong code", async () => {
+      render(<RecoveryScreen />);
+      const code = await generate();
+      const wrong = code.startsWith("A") ? `B${code.slice(1)}` : `A${code.slice(1)}`;
+
+      await redeem(wrong);
+
+      expect(await panel().findByText(/that recovery code is not valid/i)).toBeInTheDocument();
+      expect(panel().getByLabelText("Recovery code")).toHaveAttribute("aria-invalid", "true");
+    });
+
+    it("can only be used once", async () => {
+      render(<RecoveryScreen />);
+      const code = await generate();
+
+      await redeem(code);
+      await panel().findByTestId("recovery-success");
+
+      await redeem(code);
+      expect(
+        await panel().findByText(/no recovery code has been set up in this browser/i),
+      ).toBeInTheDocument();
+    });
+
+    it("requires a code to be entered", async () => {
+      render(<RecoveryScreen />);
+      fireEvent.click(panel().getByRole("button", { name: "Recover access" }));
+      expect(await panel().findByText("Enter your recovery code.")).toBeInTheDocument();
+    });
+
+    it("invalidates the old code when a new one is generated", async () => {
+      render(<RecoveryScreen />);
+      const first = await generate();
+      fireEvent.click(panel().getByRole("button", { name: "Generate new code" }));
+      await waitFor(() =>
+        expect(panel().getByTestId("recovery-code-value").textContent).not.toBe(first),
+      );
+
+      await redeem(first);
+      expect(await panel().findByText(/that recovery code is not valid/i)).toBeInTheDocument();
     });
   });
 });

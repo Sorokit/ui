@@ -525,6 +525,39 @@ describe("AssetBadge", () => {
   });
 });
 
+// #1295: snapshot coverage so an unintended markup/class change on a given
+// asset state is caught in review instead of discovered visually in prod.
+// AssetBadge has no "loading"/"error" concept of its own (it is a pure
+// presentational badge over a resolved `Balance`); the states snapshotted
+// here are the ones the component's real props actually produce: the
+// default/native rendering, a known fungible asset, an unknown asset (the
+// deterministic-color fallback path), and the liquidity-pool-shares case.
+describe("AssetBadge snapshots (#1295)", () => {
+  it("matches snapshot for the default/native XLM state", () => {
+    const { container } = render(<AssetBadge balance={nativeBalance} />);
+    expect(container.firstChild).toMatchSnapshot();
+  });
+
+  it("matches snapshot for a known fungible asset (USDC) with issuer shown", () => {
+    const { container } = render(
+      <AssetBadge balance={usdcBalance} showIssuer />,
+    );
+    expect(container.firstChild).toMatchSnapshot();
+  });
+
+  it("matches snapshot for an unknown asset (deterministic fallback color)", () => {
+    const { container } = render(<AssetBadge balance={unknownBalance} />);
+    expect(container.firstChild).toMatchSnapshot();
+  });
+
+  it("matches snapshot for the liquidity-pool-shares state", () => {
+    const { container } = render(
+      <AssetBadge balance={lpSharesBalance} showIssuer />,
+    );
+    expect(container.firstChild).toMatchSnapshot();
+  });
+});
+
 describe("ASSET_COLORS & getAssetColor", () => {
   it("exports default ASSET_COLORS map with standard tokens", () => {
     expect(ASSET_COLORS).toBeDefined();
