@@ -76,7 +76,7 @@ function RewardBarChart({ data }: { data: DailyReward[] }) {
       role="img"
       aria-label={`Reward history bar chart — last ${REWARD_HISTORY_DAYS} days`}
       viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-      className="w-full h-20 overflow-visible"
+      className="block w-full h-20 max-w-full overflow-hidden"
       preserveAspectRatio="none"
     >
       <title>Reward history — last {REWARD_HISTORY_DAYS} days</title>

@@ -14,8 +14,28 @@ describe("Separator", () => {
     const root = container.firstElementChild as HTMLElement;
     expect(root).toHaveAttribute("role", "separator");
     expect(root).toHaveAttribute("aria-orientation", "vertical");
-    expect(root).toHaveClass("w-px");
+    expect(root.style.width).toBe("1px");
     expect(root).toHaveClass("h-full");
+  });
+
+  it("supports custom height for horizontal and vertical separators", () => {
+    const { container: horizontal } = render(<Separator height={4} />);
+    expect((horizontal.firstElementChild as HTMLElement).style.height).toBe("4px");
+
+    const { container: vertical } = render(
+      <Separator orientation="vertical" height={6} />,
+    );
+    const root = vertical.firstElementChild as HTMLElement;
+    expect(root.style.width).toBe("6px");
+    expect(root).toHaveClass("h-full");
+  });
+
+  it("applies custom height to labelled separator lines", () => {
+    const { container } = render(<Separator label="OR" height={3} />);
+    const lines = container.querySelectorAll(".bg-line");
+    expect(lines).toHaveLength(2);
+    expect((lines[0] as HTMLElement).style.height).toBe("3px");
+    expect((lines[1] as HTMLElement).style.height).toBe("3px");
   });
 
   it("renders the supplied label between the two horizontal lines", () => {
@@ -28,7 +48,7 @@ describe("Separator", () => {
     // The unlabeled horizontal path renders only the line itself.
     const root = container.firstElementChild as HTMLElement;
     expect(root.querySelector("span")).toBeNull();
-    expect(root).toHaveClass("h-px");
+    expect(root.style.height).toBe("1px");
     expect(root).toHaveClass("bg-line");
   });
 
@@ -78,7 +98,7 @@ describe("Separator", () => {
 
     const { container: v } = render(<Separator orientation="vertical" />);
     expect(v.firstElementChild).toHaveAttribute("data-orientation", "vertical");
-    expect(v.firstElementChild).toHaveClass("w-px");
+    expect((v.firstElementChild as HTMLElement).style.width).toBe("1px");
   });
 
   // ── Flex-container height collapse (issue #963) ──────────────────────────

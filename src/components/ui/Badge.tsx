@@ -105,7 +105,11 @@ export function Badge({
       >
         <span
           aria-hidden="true"
-          className={cn("w-1 h-1 rounded-full shrink-0", dots[variant])}
+          className={cn(
+            "w-1 h-1 rounded-full shrink-0",
+            dots[variant],
+            live && "motion-safe:animate-pulse",
+          )}
         />
       </span>
     );
@@ -127,7 +131,11 @@ export function Badge({
       {dot && (
         <span
           aria-hidden="true"
-          className={cn("w-1 h-1 rounded-full shrink-0", dots[variant])}
+          className={cn(
+            "w-1 h-1 rounded-full shrink-0",
+            dots[variant],
+            live && "motion-safe:animate-pulse",
+          )}
         />
       )}
       {children}
