@@ -701,4 +701,116 @@ describe("ContractInteractionBuilder", () => {
       );
     });
   });
+
+  describe("contract spec JSON parsing and error banner (#1036)", () => {
+    it("renders an error banner instead of a blank form for malformed JSON spec", () => {
+      render(<ContractInteractionBuilder spec="{invalid json" />);
+
+      const alert = screen.getByRole("alert");
+      expect(alert).toBeInTheDocument();
+      expect(
+        screen.getByText("Unable to load contract specification"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/could not be loaded/i),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("spec-parse-error").textContent).toBeTruthy();
+      expect(
+        screen.queryByRole("textbox", { name: "Contract Address" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("renders an error banner when JSON is valid syntax but missing required fields", () => {
+      render(
+        <ContractInteractionBuilder
+          spec={JSON.stringify({ contractId: MOCK_SPEC.contractId })}
+        />,
+      );
+
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(screen.getByTestId("spec-parse-error")).toHaveTextContent(
+        /Missing required field "methods"/,
+      );
+      expect(
+        screen.queryByRole("combobox", { name: "Method" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("renders an error banner when an object spec is missing contractId", () => {
+      const invalidObject = { methods: [] } as unknown as ContractSpec;
+      render(<ContractInteractionBuilder spec={invalidObject} />);
+
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(screen.getByTestId("spec-parse-error")).toHaveTextContent(
+        /Missing required field "contractId"/,
+      );
+    });
+
+    it("truncates raw parse error messages to at most 200 characters", () => {
+      const longError = "X".repeat(320);
+      const parseSpy = vi.spyOn(JSON, "parse").mockImplementationOnce(() => {
+        throw new SyntaxError(longError);
+      });
+
+      try {
+        render(<ContractInteractionBuilder spec="{bad" />);
+        const details = screen.getByTestId("spec-parse-error").textContent ?? "";
+        expect(details.length).toBeLessThanOrEqual(200);
+        expect(details.endsWith("…")).toBe(true);
+      } finally {
+        parseSpy.mockRestore();
+      }
+    });
+
+    it("provides a 'Copy spec' button that copies the raw spec to the clipboard", async () => {
+      const rawBadSpec = '{"contractId": broken}';
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText },
+        configurable: true,
+      });
+
+      render(<ContractInteractionBuilder spec={rawBadSpec} />);
+
+      const copyButton = screen.getByRole("button", { name: /copy spec/i });
+      expect(copyButton).toBeInTheDocument();
+
+      fireEvent.click(copyButton);
+
+      expect(writeText).toHaveBeenCalledWith(rawBadSpec);
+      expect(
+        await screen.findByRole("button", { name: /copied spec/i }),
+      ).toBeInTheDocument();
+    });
+
+    it("parses a valid JSON string spec and renders the interactive form", () => {
+      render(<ContractInteractionBuilder spec={JSON.stringify(MOCK_SPEC)} />);
+
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("textbox", { name: "Contract Address" }),
+      ).toHaveValue(MOCK_SPEC.contractId);
+      expect(screen.getByRole("combobox", { name: "Method" })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /transfer/ })).toBeInTheDocument();
+    });
+
+    it("clears the error banner when a valid spec is passed after a malformed one", () => {
+      const { rerender } = render(
+        <ContractInteractionBuilder spec="{malformed" />,
+      );
+
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("combobox", { name: "Method" }),
+      ).not.toBeInTheDocument();
+
+      rerender(<ContractInteractionBuilder spec={JSON.stringify(MOCK_SPEC)} />);
+
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("textbox", { name: "Contract Address" }),
+      ).toHaveValue(MOCK_SPEC.contractId);
+      expect(screen.getByRole("combobox", { name: "Method" })).toBeInTheDocument();
+    });
+  });
 });
