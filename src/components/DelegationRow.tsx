@@ -54,6 +54,24 @@ export interface DelegationRowProps {
 
 type AdjustMode = "delegate" | "undelegate" | "redelegate" | null;
 
+/**
+ * Validates a validator identifier before it is forwarded to a staking call.
+ * Numeric validator indices must be whole numbers; named identifiers such as
+ * "VALIDATOR_ALPHA" are accepted as-is.
+ */
+function validateValidatorId(value: string): string | null {
+  const id = value.trim();
+  if (!id) return "Validator ID is required";
+  const numeric = Number(id);
+  if (
+    Number.isFinite(numeric) &&
+    (id.includes(".") || !Number.isInteger(numeric))
+  ) {
+    return "Validator ID must be a whole number (decimals are not allowed)";
+  }
+  return null;
+}
+
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
 function UnbondingChip({
@@ -126,8 +144,16 @@ export function DelegationRow({
         )
       : null;
 
+  const validatorIdError =
+    validateValidatorId(delegation.validatorId) ??
+    validateValidatorId(validator.id) ??
+    (mode === "redelegate" && selectedTargetId
+      ? validateValidatorId(selectedTargetId)
+      : null);
+
   const canSubmit =
     mode !== null &&
+    validatorIdError === null &&
     amountRaw !== "" &&
     amountError === null &&
     (mode === "redelegate" ? Boolean(selectedTargetId) : true) &&
@@ -168,7 +194,7 @@ export function DelegationRow({
   }
 
   async function handleConfirmUndelegate() {
-    if (!onAdjust) return;
+    if (!onAdjust || validatorIdError) return;
     await onAdjust(delegation.validatorId, "undelegate", amountRaw);
     setShowUndelegateModal(false);
     if (parseFloat(amountRaw) >= delegatedAmount) {
@@ -328,6 +354,21 @@ export function DelegationRow({
               ? "Undelegate XLM"
               : "Redelegate XLM to another validator"}
           </p>
+
+          {validatorIdError && (
+            <p
+              role="alert"
+              className="flex items-start gap-1.5 rounded-lg border border-error-dim-strong bg-error-dim px-2.5 py-2 text-[11px] text-red"
+            >
+              <HugeiconsIcon
+                icon={Alert01Icon}
+                size={13}
+                color="currentColor"
+                className="shrink-0 mt-0.5"
+              />
+              {validatorIdError}
+            </p>
+          )}
 
           {/* Redelegate: Target validator dropdown with full keyboard navigation */}
           {mode === "redelegate" && (
