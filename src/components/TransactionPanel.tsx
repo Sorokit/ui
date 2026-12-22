@@ -10,9 +10,9 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useOptionalToast } from "@/context/ToastContext";
 import { useSorokit } from "@/context/useSorokit";
-import type { PaymentDraft } from "@/lib/payment-draft";
 import { logAuditEvent } from "@/lib/audit-log";
 import { type NetworkInfo, type TxResult } from "@/lib/client";
+import type { PaymentDraft } from "@/lib/payment-draft";
 import {
   cn,
   friendlyError,
@@ -135,6 +135,8 @@ function readFavoriteRecipients(): string[] {
   } catch {
     return [];
   }
+}
+
 /**
  * Default remaining-XLM level (after amount + fee) below which a low balance
  * warning is shown (#1255). Stellar accounts need a minimum reserve to stay
