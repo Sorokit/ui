@@ -51,9 +51,16 @@ const CHART_WIDTH = 560;
 const CHART_HEIGHT = 80;
 const BAR_GAP = 2;
 const MS_PER_DAY = 86_400_000;
+const MAX_CHART_RANGE_DAYS = 366;
+const ISO_DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const relativeDayFormatter = new Intl.RelativeTimeFormat("en", {
   numeric: "auto",
 });
+
+function axisLabelStep(length: number): number {
+  if (length <= 7) return 1;
+  return Math.max(2, Math.ceil((length - 1) / 5));
+}
 
 function RewardBarChart({ data }: { data: DailyReward[] }) {
   if (data.length === 0) {
@@ -66,49 +73,174 @@ function RewardBarChart({ data }: { data: DailyReward[] }) {
 
   const today = Date.parse(new Date().toISOString().slice(0, 10));
   const maxVal = Math.max(...data.map((d) => d.totalXlm), 0.001);
-  const barW = Math.max(
-    1,
-    (CHART_WIDTH - BAR_GAP * (data.length - 1)) / data.length,
-  );
+  const slotW = CHART_WIDTH / data.length;
+  const barW = Math.max(1, slotW - BAR_GAP);
+  const labelStep = axisLabelStep(data.length);
 
   return (
-    <svg
-      role="img"
-      aria-label={`Reward history bar chart — last ${REWARD_HISTORY_DAYS} days`}
-      viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-      className="w-full h-20 overflow-visible"
-      preserveAspectRatio="none"
-    >
-      <title>Reward history — last {REWARD_HISTORY_DAYS} days</title>
-      {data.map((day, i) => {
-        const dayOffset = (Date.parse(day.date) - today) / MS_PER_DAY;
-        const dateLabel = Number.isFinite(dayOffset)
-          ? `${day.date} (${relativeDayFormatter.format(dayOffset, "day")})`
-          : day.date;
-        const barHeight = Math.max(2, (day.totalXlm / maxVal) * CHART_HEIGHT);
-        const x = i * (barW + BAR_GAP);
-        const y = CHART_HEIGHT - barHeight;
-        return (
-          <g key={day.date}>
-            <rect
-              x={x}
-              y={y}
-              width={barW}
-              height={barHeight}
-              rx={1.5}
-              className="fill-brand opacity-70 hover:opacity-100 transition-opacity"
-            />
-            <title>
-              {dateLabel}: {day.totalXlm.toFixed(4)} XLM
-            </title>
-          </g>
-        );
-      })}
-    </svg>
+    <>
+      <svg
+        role="img"
+        aria-label={`Reward history bar chart — last ${REWARD_HISTORY_DAYS} days`}
+        viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+        className="w-full h-20 overflow-visible"
+        preserveAspectRatio="none"
+      >
+        <title>Reward history — last {REWARD_HISTORY_DAYS} days</title>
+        {data.map((day, i) => {
+          const dayOffset = (Date.parse(day.date) - today) / MS_PER_DAY;
+          const dateLabel = Number.isFinite(dayOffset)
+            ? `${day.date} (${relativeDayFormatter.format(dayOffset, "day")})`
+            : day.date;
+          const barHeight =
+            day.totalXlm > 0
+              ? Math.max(2, (day.totalXlm / maxVal) * CHART_HEIGHT)
+              : 0;
+          const x = i * slotW + (slotW - barW) / 2;
+          const y = CHART_HEIGHT - barHeight;
+          return (
+            <g key={day.date}>
+              <rect
+                data-date={day.date}
+                data-value={day.totalXlm}
+                x={x}
+                y={y}
+                width={barW}
+                height={barHeight}
+                rx={1.5}
+                className="fill-brand opacity-70 hover:opacity-100 transition-opacity"
+              />
+              <title>
+                {dateLabel}: {day.totalXlm.toFixed(4)} XLM
+              </title>
+            </g>
+          );
+        })}
+      </svg>
+      <div
+        data-testid="reward-chart-axis"
+        className="grid mt-1"
+        style={{ gridTemplateColumns: `repeat(${data.length}, minmax(0, 1fr))` }}
+      >
+        {data.map((day, i) => {
+          const showLabel =
+            i === 0 || i === data.length - 1 || i % labelStep === 0;
+          const isEdge = i === 0 || i === data.length - 1;
+          return (
+            <span
+              key={day.date}
+              data-testid="reward-axis-cell"
+              data-date={day.date}
+              className="relative h-3 text-[10px] leading-3 text-ink-4"
+            >
+              {showLabel && (
+                <span
+                  className={cn(
+                    "absolute top-0 whitespace-nowrap",
+                    data.length > 7 && isEdge
+                      ? i === 0
+                        ? "left-0"
+                        : "right-0"
+                      : "left-1/2 -translate-x-1/2",
+                  )}
+                >
+                  {day.date}
+                </span>
+              )}
+            </span>
+          );
+        })}
+      </div>
+    </>
   );
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function parseUtcDay(dateKey: string): number | null {
+  if (!ISO_DATE_KEY.test(dateKey)) return null;
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const time = Date.UTC(year, month - 1, day);
+  if (
+    !Number.isFinite(time) ||
+    new Date(time).toISOString().slice(0, 10) !== dateKey
+  ) {
+    return null;
+  }
+  return time;
+}
+
+function formatUtcDay(time: number): string {
+  return new Date(time).toISOString().slice(0, 10);
+}
+
+/**
+ * Expands sparse daily reward buckets into a continuous daily series so the
+ * chart renders a bar — including zero-reward days — for every date in range.
+ */
+function fillMissingRewardDays(
+  data: DailyReward[],
+  startDate?: string,
+  endDate?: string,
+): DailyReward[] {
+  const totals = new Map<string, number>();
+  for (const day of data) {
+    const key = day.date.slice(0, 10);
+    if (parseUtcDay(key) === null) continue;
+    const value = Number.isFinite(day.totalXlm) ? day.totalXlm : 0;
+    totals.set(key, (totals.get(key) ?? 0) + value);
+  }
+
+  if (totals.size === 0) return [];
+  const dataKeys = Array.from(totals.keys()).sort((a, b) => a.localeCompare(b));
+  const asDataDays = () =>
+    dataKeys.map((date) => ({ date, totalXlm: totals.get(date) ?? 0 }));
+
+  const todayTime = Date.parse(new Date().toISOString().slice(0, 10));
+  const earliestDataTime = parseUtcDay(dataKeys[0]);
+  const latestDataTime = parseUtcDay(dataKeys[dataKeys.length - 1]);
+  if (earliestDataTime === null || latestDataTime === null) {
+    return asDataDays();
+  }
+
+  const fromTime = startDate ? parseUtcDay(startDate) : null;
+  const toTime = endDate ? parseUtcDay(endDate) : null;
+  const windowMs = (REWARD_HISTORY_DAYS - 1) * MS_PER_DAY;
+
+  let startTime: number;
+  let endTime: number;
+  if (fromTime !== null && toTime !== null) {
+    startTime = fromTime;
+    endTime = toTime;
+  } else if (fromTime !== null) {
+    startTime = fromTime;
+    endTime = Math.max(todayTime, latestDataTime, fromTime);
+  } else if (toTime !== null) {
+    startTime = Math.min(earliestDataTime, toTime - windowMs);
+    endTime = toTime;
+  } else {
+    startTime = Math.min(earliestDataTime, todayTime - windowMs);
+    endTime = Math.max(latestDataTime, todayTime);
+  }
+
+  if (
+    !Number.isFinite(startTime) ||
+    !Number.isFinite(endTime) ||
+    startTime > endTime
+  ) {
+    return asDataDays();
+  }
+
+  const dayCount = Math.round((endTime - startTime) / MS_PER_DAY) + 1;
+  if (dayCount > MAX_CHART_RANGE_DAYS) return asDataDays();
+
+  const filled: DailyReward[] = [];
+  for (let time = startTime; time <= endTime; time += MS_PER_DAY) {
+    const date = formatUtcDay(time);
+    filled.push({ date, totalXlm: totals.get(date) ?? 0 });
+  }
+  return filled;
+}
 
 function validatorName(validators: Validator[], id: string): string {
   return validators.find((v) => v.id === id)?.name ?? id;
@@ -239,6 +371,11 @@ export function RewardHistory({
       return true;
     });
   }, [dailyRewards, dateFrom, dateTo]);
+
+  const chartDailyRewards = useMemo(
+    () => fillMissingRewardDays(filteredDailyRewards, dateFrom, dateTo),
+    [filteredDailyRewards, dateFrom, dateTo],
+  );
 
   const total = totalRewardHistoryXlm(filteredDailyRewards);
 
@@ -377,15 +514,7 @@ export function RewardHistory({
 
       {/* ── Bar chart ───────────────────────────────────────────────────────── */}
       <div className="rounded-lg bg-surface-2 border border-line px-3 pt-3 pb-2">
-        <RewardBarChart data={filteredDailyRewards} />
-        <div className="flex justify-between mt-1">
-          <span className="text-[10px] text-ink-4">
-            {filteredDailyRewards[0]?.date ?? ""}
-          </span>
-          <span className="text-[10px] text-ink-4">
-            {filteredDailyRewards[filteredDailyRewards.length - 1]?.date ?? ""}
-          </span>
-        </div>
+        <RewardBarChart data={chartDailyRewards} />
       </div>
 
       {/* ── Event table ─────────────────────────────────────────────────────── */}
