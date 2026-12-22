@@ -736,6 +736,54 @@ describe("NFTGallery — search", () => {
     });
   });
 
+  it("matches collection names case-insensitively ('art' finds 'ART Collection')", async () => {
+    const artNft = makeNft({
+      id: "nft-art-1",
+      tokenId: "1",
+      collectionId: "col-art",
+      collectionName: "ART Collection",
+      metadata: { name: "Genesis Piece #1", attributes: [], image: undefined },
+    });
+    vi.mocked(getClient).mockReturnValue(
+      makeClient({ data: [artNft, NFT_1], error: null }) as unknown as ReturnType<typeof getClient>
+    );
+
+    render(<NFTGallery />);
+    await waitFor(() => screen.getAllByTestId("nft-card"));
+    fireEvent.change(screen.getByRole("searchbox", { name: /search nfts/i }), {
+      target: { value: "art" },
+    });
+    await waitFor(() => {
+      expect(screen.getAllByTestId("nft-card")).toHaveLength(1);
+      expect(screen.getByText("Genesis Piece #1")).toBeInTheDocument();
+      expect(screen.queryByText("Cool Cat #1")).not.toBeInTheDocument();
+    });
+  });
+
+  it("matches collection names when the query is uppercase or mixed case", async () => {
+    render(<NFTGallery />);
+    await waitFor(() => screen.getAllByTestId("nft-card"));
+    fireEvent.change(screen.getByRole("searchbox", { name: /search nfts/i }), {
+      target: { value: "MUTANT apes" },
+    });
+    await waitFor(() => {
+      expect(screen.getAllByTestId("nft-card")).toHaveLength(1);
+      expect(screen.getByText("Mutant Ape #1")).toBeInTheDocument();
+    });
+  });
+
+  it("matches NFT names case-insensitively", async () => {
+    render(<NFTGallery />);
+    await waitFor(() => screen.getAllByTestId("nft-card"));
+    fireEvent.change(screen.getByRole("searchbox", { name: /search nfts/i }), {
+      target: { value: "COOL CAT #2" },
+    });
+    await waitFor(() => {
+      expect(screen.getAllByTestId("nft-card")).toHaveLength(1);
+      expect(screen.getByText("Cool Cat #2")).toBeInTheDocument();
+    });
+  });
+
   it("shows no-match message when search yields no results", async () => {
     render(<NFTGallery />);
     await waitFor(() => screen.getAllByTestId("nft-card"));
