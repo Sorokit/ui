@@ -262,14 +262,14 @@ describe("DashboardOverview", () => {
       expect(onNavigate).toHaveBeenCalledWith("soroban");
     });
 
-    it("calls onNavigate with 'farming' when Stake is clicked", async () => {
+    it("calls onNavigate with 'staking' when Stake is clicked", async () => {
       const onNavigate = vi.fn();
       renderWithProvider(<DashboardOverview onNavigate={onNavigate} />);
 
       const stakeBtn = screen.getByTestId("quick-action-stake");
       stakeBtn.click();
 
-      expect(onNavigate).toHaveBeenCalledWith("farming");
+      expect(onNavigate).toHaveBeenCalledWith("staking");
     });
   });
 

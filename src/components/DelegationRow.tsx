@@ -23,8 +23,10 @@ import { Input } from "@/components/ui/Input";
 import type { Delegation, Validator } from "@/lib/staking";
 import {
   estimateDelegationFeeXlm,
+  formatPct,
   formatXlm,
   MOCK_VALIDATORS,
+  resolveValidatorApyPct,
   validateDelegationAmount,
 } from "@/lib/staking";
 import { cn } from "@/lib/utils";
@@ -397,7 +399,7 @@ export function DelegationRow({
                         >
                           <span>{v.name}</span>
                           <span className="text-[11px] text-ink-4">
-                            APY: {v.apyPct}%
+                            APY: {formatPct(resolveValidatorApyPct(v))}
                           </span>
                         </li>
                       );

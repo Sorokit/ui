@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   aggregateDailyRewards,
+  calculateApyPct,
   computeUptimePct,
   createDefaultFilter,
   DEFAULT_XLM_PRICE_USD,
@@ -18,6 +19,8 @@ import {
   generateMockRewardHistory,
   MOCK_DELEGATIONS,
   MOCK_VALIDATORS,
+  projectCompoundedReward,
+  resolveValidatorApyPct,
   REWARD_HISTORY_DAYS,
   totalClaimableXlm,
   totalDelegatedXlm,
@@ -534,5 +537,80 @@ describe("filterValidators — empty source list (#1070)", () => {
     const frozen = Object.freeze([]) as unknown as Parameters<typeof filterValidators>[0];
     expect(() => filterValidators(frozen, createDefaultFilter())).not.toThrow();
     expect(frozen).toHaveLength(0);
+  });
+});
+
+// ─── Compounding APY (#1312) ─────────────────────────────────────────────────
+
+describe("calculateApyPct (#1312)", () => {
+  it.each([
+    // [APR %, periods per year, expected APY %]
+    [10, 1, 10],
+    [10, 2, 10.25],
+    [10, 4, 10.3813],
+    [10, 12, 10.4713],
+    [10, 365, 10.5156],
+    [5, 365, 5.1267],
+    [20, 12, 21.9391],
+  ])("compounds %d%% APR over %d periods to %d%%", (apr, periods, expected) => {
+    expect(Math.abs(calculateApyPct(apr, periods) - expected)).toBeLessThan(0.01);
+    expect(calculateApyPct(apr, periods)).toBeCloseTo(expected, 3);
+  });
+
+  it("compounds daily by default", () => {
+    expect(calculateApyPct(10)).toBe(calculateApyPct(10, 365));
+  });
+
+  it("recovers a 10% APY from its equivalent monthly rate", () => {
+    const monthlyRate = 1.1 ** (1 / 12) - 1;
+    expect(calculateApyPct(monthlyRate * 12 * 100, 12)).toBeCloseTo(10, 8);
+  });
+
+  it("returns 0 for invalid rates and periods", () => {
+    expect(calculateApyPct(0)).toBe(0);
+    expect(calculateApyPct(-5)).toBe(0);
+    expect(calculateApyPct(Number.NaN)).toBe(0);
+    expect(calculateApyPct(Infinity)).toBe(0);
+    expect(calculateApyPct(10, 0)).toBe(0);
+    expect(calculateApyPct(10, Number.NaN)).toBe(0);
+  });
+});
+
+describe("resolveValidatorApyPct (#1312)", () => {
+  it("compounds a reported APR and leaves an already-annualised APY alone", () => {
+    expect(resolveValidatorApyPct({ apyPct: 8.4 })).toBe(8.4);
+    expect(resolveValidatorApyPct({ apyPct: 10, aprPct: 10 })).toBeCloseTo(10.5156, 3);
+    expect(
+      resolveValidatorApyPct({ apyPct: 10, aprPct: 10, compoundingPeriodsPerYear: 12 }),
+    ).toBeCloseTo(10.4713, 3);
+  });
+
+  it("is what filtering and sorting by APY use", () => {
+    const validators = [
+      { ...MOCK_VALIDATORS[0], id: "apy", apyPct: 10.2, aprPct: undefined },
+      { ...MOCK_VALIDATORS[0], id: "apr", apyPct: 10, aprPct: 10 },
+    ];
+    const ids = (minApy?: number) =>
+      filterValidators(validators, { ...createDefaultFilter(), minApy }).map((v) => v.id);
+    expect(ids()).toEqual(["apr", "apy"]);
+    expect(ids(10.4)).toEqual(["apr"]);
+  });
+});
+
+describe("projectCompoundedReward (#1312)", () => {
+  it("earns exactly the quoted APY over a full year", () => {
+    expect(projectCompoundedReward(1000, 10, 365)).toBeCloseTo(100, 8);
+  });
+
+  it("compounds single days up to the weekly figure", () => {
+    let balance = 1000;
+    for (let i = 0; i < 7; i++) balance += projectCompoundedReward(balance, 10, 1);
+    expect(projectCompoundedReward(1000, 10, 7)).toBeCloseTo(balance - 1000, 8);
+  });
+
+  it("returns 0 for non-positive or non-finite input", () => {
+    expect(projectCompoundedReward(0, 10, 1)).toBe(0);
+    expect(projectCompoundedReward(1000, 0, 1)).toBe(0);
+    expect(projectCompoundedReward(1000, 10, Number.NaN)).toBe(0);
   });
 });

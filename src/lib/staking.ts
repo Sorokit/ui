@@ -26,6 +26,14 @@ export interface Validator {
   commissionPct: number;
   /** Annualised percentage yield offered to delegators */
   apyPct: number;
+  /**
+   * Nominal (simple, non-compounded) annual reward rate as a percentage. Set
+   * this when the upstream source reports an APR: the displayed APY is then
+   * derived from it with compounding, and `apyPct` is ignored.
+   */
+  aprPct?: number;
+  /** Reward periods per year used to compound `aprPct`. Defaults to daily. */
+  compoundingPeriodsPerYear?: number;
   /** Historical uptime as a percentage 0–100 */
   uptimePct: number;
   /**
@@ -159,6 +167,9 @@ export const MIN_DELEGATION_XLM = 1;
 /** Number of days shown in the reward history */
 export const REWARD_HISTORY_DAYS = 30;
 
+/** Reward periods per year when none is given: rewards compound daily. */
+export const DEFAULT_COMPOUNDING_PERIODS = 365;
+
 /** Default baseline XLM price in USD for historical fiat estimation */
 export const DEFAULT_XLM_PRICE_USD = 0.11;
 
@@ -205,8 +216,48 @@ export function formatXlm(value: number | string, decimals = 4): string {
 }
 
 /**
- * Format a percentage value to one decimal place.
+ * Convert a nominal annual rate (APR, %) into the effective annual yield
+ * (APY, %) once rewards are restaked every period:
+ * `APY = (1 + periodicRate)^periods - 1`, where `periodicRate = APR / periods`.
+ *
+ * A 10% APR compounded daily is a 10.5156% APY. Returns 0 for a rate that is
+ * not a positive finite number or a period count below 1.
  */
+export function calculateApyPct(
+  aprPct: number,
+  periodsPerYear = DEFAULT_COMPOUNDING_PERIODS,
+): number {
+  if (!Number.isFinite(aprPct) || aprPct <= 0) return 0;
+  if (!Number.isFinite(periodsPerYear) || periodsPerYear < 1) return 0;
+  const periodicRate = aprPct / 100 / periodsPerYear;
+  return ((1 + periodicRate) ** periodsPerYear - 1) * 100;
+}
+
+/**
+ * The APY to show for a validator: compounded from `aprPct` when the validator
+ * reports a nominal rate, otherwise its already-annualised `apyPct`.
+ */
+export function resolveValidatorApyPct(
+  validator: Pick<Validator, "apyPct" | "aprPct" | "compoundingPeriodsPerYear">,
+): number {
+  if (validator.aprPct === undefined) return validator.apyPct;
+  return calculateApyPct(validator.aprPct, validator.compoundingPeriodsPerYear);
+}
+
+/**
+ * Reward earned on `principal` after `days` at a given APY. An APY already
+ * includes compounding, so the matching daily rate is `(1 + APY)^(1/365) - 1`
+ * rather than `APY / 365`; a full 365 days returns exactly the quoted APY.
+ */
+export function projectCompoundedReward(
+  principal: number,
+  apyPct: number,
+  days: number,
+): number {
+  if (![principal, apyPct, days].every((n) => Number.isFinite(n) && n > 0)) return 0;
+  return principal * ((1 + apyPct / 100) ** (days / 365) - 1);
+}
+
 /**
  * Resolve a validator's uptime percentage, or `null` when there is no data to
  * base it on yet — a newly registered validator with 0 recorded pings, or an
@@ -227,6 +278,9 @@ export function computeUptimePct(
   return Number.isFinite(uptimePct) ? uptimePct : null;
 }
 
+/**
+ * Format a percentage value to one decimal place.
+ */
 export function formatPct(value: number): string {
   return `${value.toFixed(1)}%`;
 }
@@ -310,7 +364,7 @@ export function filterValidators(
     if (q && !v.name.toLowerCase().includes(q) && !v.id.toLowerCase().includes(q)) {
       return false;
     }
-    if (filter.minApy != null && v.apyPct < filter.minApy) return false;
+    if (filter.minApy != null && resolveValidatorApyPct(v) < filter.minApy) return false;
     if (filter.maxCommission != null && v.commissionPct > filter.maxCommission) return false;
     if (filter.minUptime != null && v.uptimePct < filter.minUptime) return false;
     if (filter.status && filter.status !== "all" && v.status !== filter.status) return false;
@@ -321,7 +375,7 @@ export function filterValidators(
     let cmp = 0;
     switch (filter.sortField) {
       case "apy":
-        cmp = a.apyPct - b.apyPct;
+        cmp = resolveValidatorApyPct(a) - resolveValidatorApyPct(b);
         break;
       case "commission":
         cmp = a.commissionPct - b.commissionPct;

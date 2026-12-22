@@ -19,7 +19,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Tooltip } from "@/components/ui/Tooltip";
 import type { Delegation, Validator } from "@/lib/staking";
-import { computeUptimePct, formatPct, formatXlm } from "@/lib/staking";
+import { computeUptimePct, formatPct, formatXlm, resolveValidatorApyPct } from "@/lib/staking";
 import { cn } from "@/lib/utils";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -136,7 +136,6 @@ export function ValidatorCard({
     name,
     logoUrl,
     commissionPct,
-    apyPct,
     totalStaked,
     delegatorCount,
     status,
@@ -252,7 +251,7 @@ export function ValidatorCard({
       <div className="grid grid-cols-3 gap-x-4 gap-y-3 px-4 pb-3 border-b border-line">
         <MetricCell
           label="APY"
-          value={formatPct(apyPct)}
+          value={formatPct(resolveValidatorApyPct(validator))}
           valueClassName="text-green"
         />
         <MetricCell
