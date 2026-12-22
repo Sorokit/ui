@@ -27,7 +27,7 @@ const MEMO_TRUNCATE_LENGTH = 20;
 /*  Types                                                             */
 /* ------------------------------------------------------------------ */
 
-import { paymentDraft, type PaymentDraft } from "@/lib/payment-draft";
+import { type PaymentDraft, paymentDraft } from "@/lib/payment-draft";
 
 export type SortField = "createdAt" | "ledger" | "feePaid" | "operationCount";
 export type SortDirection = "asc" | "desc";

@@ -12,10 +12,10 @@ import { TransactionPanel } from "@/components/TransactionPanel";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useSorokit } from "@/context/useSorokit";
-import type { PaymentDraft } from "@/lib/payment-draft";
 import type { Transaction } from "@/lib/client";
 import { getClient } from "@/lib/client";
 import { SCREEN_LABELS } from "@/lib/nav-labels";
+import type { PaymentDraft } from "@/lib/payment-draft";
 
 /** Exports at or above this many records show the progress modal. */
 const EXPORT_PROGRESS_THRESHOLD = 500;

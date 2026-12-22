@@ -320,7 +320,7 @@ export const TxRow = memo(function TxRow({
   );
 });
 
-import { paymentDraft, type PaymentDraft } from "@/lib/payment-draft";
+import { type PaymentDraft, paymentDraft } from "@/lib/payment-draft";
 
 type StatusFilter = "all" | "success" | "failed";
 
