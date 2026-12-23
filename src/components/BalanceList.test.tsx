@@ -1096,4 +1096,93 @@ describe("BalanceList", () => {
       expect(screen.getAllByTitle(issuerA)).toHaveLength(2);
     });
   });
+
+  // ── Render performance baseline (issue #1297) ───────────────────────────────
+  // Performance baseline:
+  // - Initial render of 100 balance items (jsdom): < 1000ms
+  // - Initial render of 150 balance items including LP shares (jsdom): < 1000ms
+  // - Search filtering + sort cycling across 100 items (jsdom): < 1000ms
+  describe("render performance (issue #1297)", () => {
+    const RENDER_BUDGET_MS = 1000;
+
+    function buildLargeBalances(count: number, includeLp = false) {
+      return Array.from({ length: count }, (_, i) => {
+        if (i === 0) {
+          return { ...mockXlmBalance, balance: "500.0000000" };
+        }
+        if (includeLp && i >= count - 10) {
+          return {
+            asset: `LP-POOL-${i}`,
+            balance: `${(i * 1.5).toFixed(7)}`,
+            assetType: "liquidity_pool_shares" as const,
+          };
+        }
+        const suffix = String(i).padStart(4, "0");
+        return {
+          asset: `TOK${suffix}`,
+          balance: i % 10 === 0 ? "0.0000000" : `${(i * 12.34).toFixed(7)}`,
+          assetType: "credit_alphanum12" as const,
+          assetCode: `TOK${suffix}`,
+          assetIssuer: `GISSUER${suffix}ABCDEFGHIJKLMNOPQRSTUVWXYZ123456789012345`.slice(0, 56),
+        };
+      });
+    }
+
+    it("renders 100 balance items in under 1 second", () => {
+      const balances = buildLargeBalances(100);
+      vi.mocked(useSorokit).mockReturnValue({
+        balances,
+        isLoadingAccount: false,
+        isConnected: true,
+      } as unknown as ReturnType<typeof useSorokit>);
+
+      const start = performance.now();
+      render(<BalanceList />);
+      const elapsed = performance.now() - start;
+
+      expect(screen.getAllByTestId("asset-badge")).toHaveLength(100);
+      expect(screen.getByText("100 assets")).toBeInTheDocument();
+      expect(elapsed).toBeLessThan(RENDER_BUDGET_MS);
+    });
+
+    it("renders 150 balance items including LP shares in under 1 second", () => {
+      const balances = buildLargeBalances(150, true);
+      vi.mocked(useSorokit).mockReturnValue({
+        balances,
+        isLoadingAccount: false,
+        isConnected: true,
+      } as unknown as ReturnType<typeof useSorokit>);
+
+      const start = performance.now();
+      render(<BalanceList showTotal xlmPrice={0.12} />);
+      const elapsed = performance.now() - start;
+
+      expect(screen.getAllByTestId("asset-badge")).toHaveLength(150);
+      expect(screen.getByText("150 assets")).toBeInTheDocument();
+      expect(screen.getByText("Liquidity Positions")).toBeInTheDocument();
+      expect(elapsed).toBeLessThan(RENDER_BUDGET_MS);
+    });
+
+    it("filters and sorts 100 balance items in under 1 second", () => {
+      const balances = buildLargeBalances(100);
+      vi.mocked(useSorokit).mockReturnValue({
+        balances,
+        isLoadingAccount: false,
+        isConnected: true,
+      } as unknown as ReturnType<typeof useSorokit>);
+
+      render(<BalanceList />);
+      const search = screen.getByPlaceholderText("Search assets…");
+
+      const start = performance.now();
+      fireEvent.change(search, { target: { value: "TOK001" } });
+      fireEvent.click(screen.getByTitle("Sort: Default"));
+      fireEvent.click(screen.getByTitle("Sort: Balance"));
+      const elapsed = performance.now() - start;
+
+      // Matches TOK0010 through TOK0019 (10 items).
+      expect(screen.getAllByTestId("asset-badge")).toHaveLength(10);
+      expect(elapsed).toBeLessThan(RENDER_BUDGET_MS);
+    });
+  });
 });

@@ -476,4 +476,165 @@ describe("BatchPaymentProcessor UI render tests (#743, #874)", () => {
       screen.getByText("Connect your wallet to use Batch Payment Processor"),
     ).toBeInTheDocument();
   });
+
+  describe("error handling scenarios (#1298)", () => {
+    it("displays error alert when a network error rejects submitBatch()", async () => {
+      vi.spyOn(mockClient.batch, "submitBatch").mockRejectedValue(
+        new Error("Network error: Horizon unreachable"),
+      );
+      const statusSpy = vi.spyOn(mockClient.batch, "getBatchStatus");
+
+      const { container } = render(<BatchPaymentProcessor />);
+      triggerUpload(container, VALID_CSV);
+
+      const processBtn = await screen.findByRole("button", { name: /process batch/i });
+      fireEvent.click(processBtn);
+
+      await waitFor(() => {
+        const alert = screen.getByRole("alert");
+        expect(alert).toHaveTextContent("Network error: Horizon unreachable");
+      });
+
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      expect(statusSpy).not.toHaveBeenCalled();
+    });
+
+    it("falls back to generic error message when submitBatch() rejects with a non-Error value", async () => {
+      vi.spyOn(mockClient.batch, "submitBatch").mockRejectedValue("unexpected failure");
+
+      const { container } = render(<BatchPaymentProcessor />);
+      triggerUpload(container, VALID_CSV);
+
+      const processBtn = await screen.findByRole("button", { name: /process batch/i });
+      fireEvent.click(processBtn);
+
+      await waitFor(() => {
+        expect(screen.getByRole("alert")).toHaveTextContent("Batch submission failed");
+      });
+    });
+
+    it("survives transient network errors during status polling and recovers on subsequent polls", async () => {
+      vi.spyOn(mockClient.batch, "submitBatch").mockResolvedValue({
+        data: null,
+        error: null,
+        batchId: "batch-net-err",
+      });
+
+      const statusSpy = vi
+        .spyOn(mockClient.batch, "getBatchStatus")
+        .mockRejectedValueOnce(new Error("Network timeout"))
+        .mockResolvedValueOnce({
+          data: {
+            batchId: "batch-net-err",
+            total: 2,
+            completed: 2,
+            failed: 0,
+            status: "completed",
+            percentage: 100,
+            etaSeconds: 0,
+          },
+          error: null,
+        });
+
+      const { container } = render(<BatchPaymentProcessor />);
+      triggerUpload(container, VALID_CSV);
+
+      const processBtn = await screen.findByRole("button", { name: /process batch/i });
+
+      vi.useFakeTimers();
+      await act(async () => {
+        fireEvent.click(processBtn);
+      });
+
+      const progressbar = screen.getByRole("progressbar");
+      expect(progressbar).toHaveAttribute("aria-valuenow", "0");
+
+      // First poll throws a network error — progress remains intact without crashing
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(statusSpy).toHaveBeenCalledTimes(1);
+      expect(progressbar).toHaveAttribute("aria-valuenow", "0");
+
+      // Second poll succeeds and finishes the batch
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(statusSpy).toHaveBeenCalledTimes(2);
+      expect(progressbar).toHaveAttribute("aria-valuenow", "100");
+      expect(screen.getByText("100%")).toBeInTheDocument();
+    });
+
+    it("handles partial batch failure and stops polling once completed + failed reaches total", async () => {
+      vi.spyOn(mockClient.batch, "submitBatch").mockResolvedValue({
+        data: null,
+        error: null,
+        batchId: "batch-partial",
+      });
+
+      const statusSpy = vi.spyOn(mockClient.batch, "getBatchStatus").mockResolvedValue({
+        data: {
+          batchId: "batch-partial",
+          total: 2,
+          completed: 1,
+          failed: 1,
+          status: "failed",
+          percentage: 50,
+          etaSeconds: 0,
+        },
+        error: null,
+      });
+
+      const { container } = render(<BatchPaymentProcessor />);
+      triggerUpload(container, VALID_CSV);
+
+      const processBtn = await screen.findByRole("button", { name: /process batch/i });
+
+      vi.useFakeTimers();
+      await act(async () => {
+        fireEvent.click(processBtn);
+      });
+
+      // First poll reports 1 completed and 1 failed out of 2
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+
+      expect(statusSpy).toHaveBeenCalledTimes(1);
+      const progressbar = screen.getByRole("progressbar");
+      expect(progressbar).toHaveAttribute("aria-valuenow", "50");
+      expect(screen.getByText("50%")).toBeInTheDocument();
+
+      // Polling stops automatically because completed + failed >= total
+      statusSpy.mockClear();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000);
+      });
+      expect(statusSpy).not.toHaveBeenCalled();
+    });
+
+    it("handles transaction rejection returned by submitBatch() and displays the rejection message", async () => {
+      vi.spyOn(mockClient.batch, "submitBatch").mockResolvedValue({
+        data: null,
+        error: "Transaction rejected by user",
+        batchId: "",
+      });
+      const statusSpy = vi.spyOn(mockClient.batch, "getBatchStatus");
+
+      const { container } = render(<BatchPaymentProcessor />);
+      triggerUpload(container, VALID_CSV);
+
+      const processBtn = await screen.findByRole("button", { name: /process batch/i });
+      fireEvent.click(processBtn);
+
+      await waitFor(() => {
+        const alert = screen.getByRole("alert");
+        expect(alert).toBeInTheDocument();
+        expect(alert).toHaveTextContent("Transaction rejected by user");
+      });
+
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      expect(statusSpy).not.toHaveBeenCalled();
+    });
+  });
 });
