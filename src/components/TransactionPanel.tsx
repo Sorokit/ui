@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useOptionalToast } from "@/context/ToastContext";
 import { useSorokit } from "@/context/useSorokit";
+import { useUndoHistory } from "@/hooks/useUndoHistory";
 import { logAuditEvent } from "@/lib/audit-log";
 import { type NetworkInfo, type TxResult } from "@/lib/client";
 import type { PaymentDraft } from "@/lib/payment-draft";
@@ -260,6 +261,20 @@ export function TransactionPanel({
   const isSubmittingRef = useRef(false);
   const isBatchSubmittingRef = useRef(false);
   const formId = useId();
+
+  // Ctrl+Z / Ctrl+Shift+Z history of the single payment fields.
+  const { undo, redo } = useUndoHistory(
+    { dest, amount, asset, memoType, memo },
+    (values) => {
+      setDest(values.dest);
+      setAmount(values.amount);
+      setAsset(values.asset);
+      setMemoType(values.memoType);
+      setMemo(values.memo);
+      setDestDirty(true);
+      setAmountDirty(true);
+    },
+  );
 
   const [mode, setMode] = useState<"single" | "multi">(defaultMode);
   const loadedDraft = useRef<PaymentDraft | undefined>(undefined);
@@ -1334,6 +1349,12 @@ export function TransactionPanel({
             id={formId}
             onSubmit={handleFormSubmit}
             onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+                e.preventDefault();
+                if (e.shiftKey) redo();
+                else undo();
+                return;
+              }
               if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
                 handleFormSubmit(e);
               }
