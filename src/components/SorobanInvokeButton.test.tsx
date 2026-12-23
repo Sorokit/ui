@@ -202,6 +202,105 @@ describe("SorobanInvokeButton", () => {
     expect(screen.getByRole("button", { name: "transfer()" })).toBeEnabled();
   });
 
+  it("resets success state after autoResetAfter elapses while mounted", async () => {
+    vi.useFakeTimers();
+    try {
+      mockInvokeContract({ data: { txHash: "abc" }, error: null, status: "success" });
+      render(<SorobanInvokeButton params={PARAMS} autoResetAfter={5000} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "transfer()" }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByText("Done")).toBeInTheDocument();
+      expect(screen.getByText(/txHash/)).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+
+      expect(screen.queryByText("Done")).not.toBeInTheDocument();
+      expect(screen.queryByText(/txHash/)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "transfer()" })).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the pending autoResetAfter timer on unmount so it cannot fire later", async () => {
+    vi.useFakeTimers();
+    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
+    const onSuccess = vi.fn();
+    const onError = vi.fn();
+    try {
+      mockInvokeContract({ data: { txHash: "abc" }, error: null, status: "success" });
+      const { unmount } = render(
+        <SorobanInvokeButton
+          params={PARAMS}
+          autoResetAfter={5000}
+          onSuccess={onSuccess}
+          onError={onError}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "transfer()" }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByText("Done")).toBeInTheDocument();
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+
+      unmount();
+
+      expect(clearTimeoutSpy).toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      clearTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels an earlier pending auto-reset timer when a new invocation starts", async () => {
+    vi.useFakeTimers();
+    try {
+      mockInvokeContract({ data: { txHash: "abc" }, error: null, status: "success" });
+      render(<SorobanInvokeButton params={PARAMS} autoResetAfter={5000} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "transfer()" }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByText("Done")).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(4000);
+      });
+      fireEvent.click(screen.getByRole("button", { name: "transfer()" }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // 2000ms after the second success, the first timer would have fired.
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(screen.getByText("Done")).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(screen.queryByText("Done")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("hides the result block when showResult is false", async () => {
     mockInvokeContract({ data: { txHash: "abc" }, error: null, status: "success" });
     render(<SorobanInvokeButton params={PARAMS} showResult={false} />);
