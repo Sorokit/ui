@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSorokit } from "@/context/useSorokit";
 import type { ClaimableBalance } from "@/lib/client";
+import { createMockClaimableBalance } from "@/test/factories";
 
 import { BalanceRow, ClaimableBalanceCard } from "./ClaimableBalanceCard";
 
@@ -30,14 +31,14 @@ describe("ClaimableBalanceCard", () => {
   }
 
   function balance(overrides: Partial<ClaimableBalance> = {}): ClaimableBalance {
-    return {
+    return createMockClaimableBalance({
       id: "cb1",
       asset: "native",
       amount: "10.0",
       sponsor: "GDEF",
       claimants: [{ destination: "GDEF", predicate: { unconditional: true } }],
       ...overrides,
-    } as ClaimableBalance;
+    });
   }
 
   beforeEach(() => {
