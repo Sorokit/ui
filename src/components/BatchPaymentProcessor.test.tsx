@@ -188,6 +188,7 @@ describe("BatchPaymentProcessor UI render tests (#743, #874)", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
   });
 
   function triggerUpload(container: HTMLElement, content: string, filename = "recipients.csv") {
@@ -225,11 +226,16 @@ describe("BatchPaymentProcessor UI render tests (#743, #874)", () => {
   });
 
   it("displays validation error when an invalid CSV is uploaded", async () => {
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
     const { container } = render(<BatchPaymentProcessor />);
     triggerUpload(container, INVALID_CSV, "invalid.csv");
 
     await waitFor(() => {
       expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveAttribute("aria-live", "polite");
+      expect(screen.getAllByText(/Invalid (Stellar address|amount)/i)[0])
+        .toHaveAttribute("aria-live", "polite");
       expect(screen.getByText("Validation Errors")).toBeInTheDocument();
       expect(
         screen.getByText(/Invalid Stellar address "INVALID_ADDR"/i),
@@ -237,6 +243,14 @@ describe("BatchPaymentProcessor UI render tests (#743, #874)", () => {
       expect(
         screen.getByText(/Invalid amount "-50"/i),
       ).toBeInTheDocument();
+    });
+
+    await waitFor(() => {
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        block: "center",
+        behavior: "smooth",
+      });
+      expect(screen.getByTestId("batch-entry-0")).toHaveFocus();
     });
 
     // Process Batch should not be available
