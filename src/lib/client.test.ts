@@ -1,12 +1,13 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+
 import {
-  initClient,
-  hasClient,
-  waitForClient,
+  __resetClientForTests,
   getClient,
   getClientAsync,
-  __resetClientForTests,
+  hasClient,
+  initClient,
   type SorokitClient,
+  waitForClient,
 } from "./client";
 
 function makeStubClient(): SorokitClient {

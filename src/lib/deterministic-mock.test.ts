@@ -1,12 +1,13 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
+
 import {
-  DeterministicMockData,
   deterministicMock,
-  generateHex,
-  generateTransactionHash,
+  DeterministicMockData,
   generateEventId,
-  generateMockHistory,
+  generateHex,
   generateMockEvents,
+  generateMockHistory,
+  generateTransactionHash,
   resetDeterministicMock,
 } from "./deterministic-mock";
 
