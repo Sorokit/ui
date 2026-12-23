@@ -113,17 +113,40 @@ function NftImage({
     return () => window.clearTimeout(timer);
   }, [source, failed, inView, loadedSrc, src, handleFailure]);
 
+  // Unload the image while the card/grid is hidden or off-screen so browsers
+  // can release the decoded bitmap (issue #1216). It reloads when it becomes
+  // visible again. Guarded render-phase update, same pattern as trackedSource.
+  const [trackedVisible, setTrackedVisible] = useState(inView);
+  if (trackedVisible !== inView) {
+    setTrackedVisible(inView);
+    if (!inView) setLoadedSrc(null);
+  }
+
+  // Manage the `src` attribute imperatively so unmounting (or hiding) drops
+  // the image reference and frees its memory. Re-setting it in the effect
+  // setup also survives React StrictMode's setup/cleanup/setup replay.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img) return;
+    if (inView && !failed && source) img.setAttribute("src", src);
+    return () => {
+      img.removeAttribute("src");
+      img.removeAttribute("srcset");
+    };
+  }, [inView, failed, source, src, imgRef]);
+
   if (!source || failed) return <>{fallback}</>;
 
   return (
     <img
       ref={imgRef}
-      src={src}
+      src={inView ? src : undefined}
       alt={alt}
       loading="lazy"
       onLoad={() => setLoadedSrc(src)}
       onError={handleFailure}
       className={className}
+      data-loaded={inView && loadedSrc === src ? "true" : undefined}
     />
   );
 }

@@ -107,6 +107,19 @@ describe("Tooltip", () => {
     });
   });
 
+  it("wraps long content on narrow viewports instead of overflowing (issue #1229)", () => {
+    render(
+      <Tooltip content="A very long tooltip explanation that must wrap onto several lines on a small mobile screen without overflowing the viewport edges" open>
+        <button>Info</button>
+      </Tooltip>,
+    );
+
+    const content = screen.getByRole("tooltip");
+    expect(content.className).toContain("whitespace-normal");
+    expect(content.className).toContain("break-words");
+    expect(content.className).toContain("max-w-[min(260px,calc(100vw-16px))]");
+  });
+
   it("renders the trigger untouched when there is no content", () => {
     render(
       <Tooltip content="">
