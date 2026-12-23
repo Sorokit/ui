@@ -279,6 +279,7 @@ export type Balance = {
     | "liquidity_pool_shares";
   assetCode?: string;
   assetIssuer?: string;
+  iconUrl?: string;
 };
 
 export type TxResult = {
