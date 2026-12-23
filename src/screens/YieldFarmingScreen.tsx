@@ -10,6 +10,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/Card";
+import { projectCompoundedReward } from "@/lib/staking";
 
 interface FarmPosition {
   id: string;
@@ -177,8 +178,8 @@ export function YieldFarmingScreen() {
       <div className="grid grid-cols-1 gap-6">
         {positions.map((pos) => {
           const totalApy = pos.baseApy + pos.bonusApy;
-          const dailyProjected = (pos.usdValue * (totalApy / 100)) / 365;
-          const weeklyProjected = dailyProjected * 7;
+          const dailyProjected = projectCompoundedReward(pos.usdValue, totalApy, 1);
+          const weeklyProjected = projectCompoundedReward(pos.usdValue, totalApy, 7);
 
           // Impermanent Loss Estimate calculation
           // Simplified: difference between pool value vs holding values

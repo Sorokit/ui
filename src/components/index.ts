@@ -159,6 +159,7 @@ export type {
   TransactionTemplate,
 } from "./TransactionPanel";
 export {
+  DEFAULT_LOW_BALANCE_THRESHOLD_XLM,
   loadScheduledTransactions,
   loadTemplates,
   saveScheduledTransactions,
@@ -284,7 +285,9 @@ export type {
 } from "../lib/staking";
 export {
   aggregateDailyRewards,
+  calculateApyPct,
   createDefaultFilter,
+  DEFAULT_COMPOUNDING_PERIODS,
   DEFAULT_XLM_PRICE_USD,
   DELEGATION_BASE_FEE_STROOPS,
   estimateDelegationFeeXlm,
@@ -299,6 +302,8 @@ export {
   MOCK_DELEGATIONS,
   MOCK_REWARD_SCHEDULE,
   MOCK_VALIDATORS,
+  projectCompoundedReward,
+  resolveValidatorApyPct,
   REWARD_HISTORY_DAYS,
   STROOPS_PER_XLM,
   totalClaimableXlm,

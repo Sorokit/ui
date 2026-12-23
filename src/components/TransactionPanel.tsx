@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useOptionalToast } from "@/context/ToastContext";
 import { useSorokit } from "@/context/useSorokit";
+import type { PaymentDraft } from "@/lib/payment-draft";
 import { logAuditEvent } from "@/lib/audit-log";
 import { type NetworkInfo, type TxResult } from "@/lib/client";
 import {
@@ -123,7 +124,32 @@ export interface MultiSendRow {
   txHash?: string;
 }
 
+const FAVORITE_RECIPIENTS_KEY = "sorokit.favorite-recipients";
+
+function readFavoriteRecipients(): string[] {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(FAVORITE_RECIPIENTS_KEY) ?? "[]");
+    return Array.isArray(data)
+      ? [...new Set(data.filter((item): item is string => typeof item === "string" && validateStellarAddress(item)))].slice(0, 50)
+      : [];
+  } catch {
+    return [];
+  }
+/**
+ * Default remaining-XLM level (after amount + fee) below which a low balance
+ * warning is shown (#1255). Stellar accounts need a minimum reserve to stay
+ * open and to keep paying fees, so draining below a few XLM is usually a
+ * mistake worth flagging.
+ */
+export const DEFAULT_LOW_BALANCE_THRESHOLD_XLM = 5;
+
+/** Formats an XLM amount with up to 7 decimals and no trailing zeros. */
+function formatXlm(value: number): string {
+  return Number(Math.max(0, value).toFixed(7)).toString();
+}
+
 export interface TransactionPanelProps {
+  draft?: PaymentDraft;
   defaultDestination?: string;
   defaultAmount?: string;
   defaultMemo?: string;
@@ -133,9 +159,15 @@ export interface TransactionPanelProps {
   onError?: (error: string) => void;
   className?: string;
   defaultMode?: "single" | "multi";
+  /**
+   * Warn when an XLM payment would leave less than this many XLM in the
+   * account (after the network fee). Set to 0 to disable. Default: 5.
+   */
+  lowBalanceThreshold?: number;
 }
 
 export function TransactionPanel({
+  draft,
   defaultDestination = "",
   defaultAmount = "",
   defaultMemo = "",
@@ -145,6 +177,7 @@ export function TransactionPanel({
   onError,
   className,
   defaultMode = "single",
+  lowBalanceThreshold = DEFAULT_LOW_BALANCE_THRESHOLD_XLM,
 }: TransactionPanelProps = {}) {
   const {
     address,
@@ -158,13 +191,34 @@ export function TransactionPanel({
   } = useSorokit();
   const toast = useOptionalToast();
   const [dest, setDest] = useState(defaultDestination);
+  const [favorites, setFavorites] = useState(readFavoriteRecipients);
+  const [favoritesOpen, setFavoritesOpen] = useState(false);
+  const [sentRecipient, setSentRecipient] = useState("");
+
+  function toggleFavorite(recipient: string) {
+    const next = favorites.includes(recipient)
+      ? favorites.filter((entry) => entry !== recipient)
+      : [recipient, ...favorites].slice(0, 50);
+    setFavorites(next);
+    try {
+      localStorage.setItem(FAVORITE_RECIPIENTS_KEY, JSON.stringify(next));
+    } catch {
+      // Keep the current list usable when browser storage is unavailable.
+    }
+  }
   const [destDirty, setDestDirty] = useState(false);
   const [amount, setAmount] = useState(defaultAmount);
   const [amountDirty, setAmountDirty] = useState(false);
   const [asset, setAsset] = useState("XLM");
   const [memoType, setMemoType] = useState<MemoType>("text");
   const [memo, setMemo] = useState(defaultMemo);
+  const [clearedForm, setClearedForm] = useState<{
+    dest: string;
+    amount: string;
+    memo: string;
+  } | null>(null);
   const [state, setState] = useState<State>("idle");
+  const [receiptAmount, setReceiptAmount] = useState<string>();
   const [result, setResult] = useState<TxResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<TransactionPreviewData | null>(null);
@@ -189,6 +243,22 @@ export function TransactionPanel({
   const formId = useId();
 
   const [mode, setMode] = useState<"single" | "multi">(defaultMode);
+  const loadedDraft = useRef<PaymentDraft | undefined>(undefined);
+  useEffect(() => {
+    if (!draft || draft === loadedDraft.current || state === "loading") return;
+    loadedDraft.current = draft;
+    setMode("single");
+    setDest(draft.destination);
+    setDestDirty(false);
+    setAsset(draft.asset);
+    setAmount(draft.amount);
+    setAmountDirty(false);
+    setMemo("");
+    setPreview(null);
+    setResult(null);
+    setError(null);
+    setState("idle");
+  }, [draft, state]);
   const [multiRows, setMultiRows] = useState<MultiSendRow[]>([
     { id: "row-1", destination: "", amount: "", asset: "XLM", status: "idle" },
     { id: "row-2", destination: "", amount: "", asset: "XLM", status: "idle" },
@@ -298,6 +368,16 @@ export function TransactionPanel({
       : parsedAmount <= (selectedAssetBalance ? parseFloat(selectedAssetBalance.balance) : 0));
   const exceedsSpendableBalance =
     isSendingXlm && !isNaN(parsedAmount) && parsedAmount > 0 && parsedAmount > spendableXlm;
+  // #1255: warn (without blocking) when a fundable XLM payment would leave the
+  // account below the configured threshold. Insufficient-balance cases are
+  // already covered by the error above, so they don't also get this warning.
+  const remainingXlmAfterTx = xlmBalanceNumber - estimatedFeeXlm - parsedAmount;
+  const showLowBalanceWarning =
+    isSendingXlm &&
+    lowBalanceThreshold > 0 &&
+    isAmountValid &&
+    hasSufficientBalance &&
+    remainingXlmAfterTx < lowBalanceThreshold;
 
   const canSubmit =
     isConnected &&
@@ -330,6 +410,26 @@ export function TransactionPanel({
     setMultiRows((prev) =>
       prev.map((r) => (r.id === id ? { ...r, ...updates } : r)),
     );
+  }
+
+  function redoForm() {
+    if (!clearedForm) return;
+    setDest(clearedForm.dest);
+    setAmount(clearedForm.amount);
+    setMemo(clearedForm.memo);
+    setDestDirty(true);
+    setAmountDirty(true);
+    setClearedForm(null);
+  }
+
+  function clearForm() {
+    if (dest || amount || memo) setClearedForm({ dest, amount, memo });
+    setDest("");
+    setAmount("");
+    setMemo("");
+    setDestDirty(false);
+    setAmountDirty(false);
+    setError(null);
   }
 
   function resetMultiSend() {
@@ -527,6 +627,8 @@ export function TransactionPanel({
         onError?.(message);
         return;
       }
+      setReceiptAmount(`${amount} ${selectedAsset}`);
+      setSentRecipient(dest.trim());
       setResult(data);
       setState("success");
       toast?.success("Transaction sent", {
@@ -933,7 +1035,12 @@ export function TransactionPanel({
                 )}
               </div>
             </div>
-            <TransactionStatusTracker hash={result.hash} className="mt-2" />
+            {sentRecipient && (
+              <Button type="button" size="sm" variant="ghost" onClick={() => toggleFavorite(sentRecipient)}>
+                {favorites.includes(sentRecipient) ? "Remove favorite recipient" : "☆ Favorite recipient"}
+              </Button>
+            )}
+            <TransactionStatusTracker hash={result.hash} amount={receiptAmount} className="mt-2" />
           </div>
         ) : !isConnected ? (
           <div className="flex flex-col items-center gap-3 py-8">
@@ -1238,8 +1345,13 @@ export function TransactionPanel({
                 )}
               </div>
             )}
+            <div onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setFavoritesOpen(false);
+            }}>
             <Input
               label="Destination Address"
+              onFocus={() => setFavoritesOpen(true)}
+              onKeyDown={(event) => { if (event.key === "Escape") setFavoritesOpen(false); }}
               placeholder="G..."
               value={dest}
               onChange={(e) => {
@@ -1259,6 +1371,20 @@ export function TransactionPanel({
               }
               disabled={state === "loading"}
             />
+            {favoritesOpen && favorites.length > 0 && (
+              <ul aria-label="Favorite recipients" className="mt-1 rounded-lg border border-line bg-surface p-2">
+                {favorites.map((recipient) => (
+                  <li key={recipient} className="flex items-center gap-2">
+                    <button type="button" className="min-w-0 flex-1 truncate text-left" title={recipient}
+                      onClick={() => { setDest(recipient); setDestDirty(true); setFavoritesOpen(false); }}>
+                      {recipient}
+                    </button>
+                    <button type="button" aria-label={`Remove favorite ${recipient}`} onClick={() => toggleFavorite(recipient)}>×</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            </div>
             <Select
               label="Asset"
               value={selectedAsset}
@@ -1321,6 +1447,12 @@ export function TransactionPanel({
               <Badge variant="error" dot live data-testid="balance-warning-badge">
                 Exceeds spendable balance (amount + est. fee of {estimatedFeeXlm.toFixed(7)}{" "}
                 XLM)
+              </Badge>
+            )}
+            {amountDirty && showLowBalanceWarning && (
+              <Badge variant="warning" dot live data-testid="low-balance-warning">
+                Your remaining balance will be {formatXlm(remainingXlmAfterTx)} XLM (below{" "}
+                {formatXlm(lowBalanceThreshold)} XLM)
               </Badge>
             )}
             <Select
@@ -1609,6 +1741,27 @@ export function TransactionPanel({
             New Transaction
           </Button>
         ) : (
+          <>
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            onClick={clearForm}
+            data-testid="clear-form"
+          >
+            Clear Form
+          </Button>
+          {clearedForm && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              onClick={redoForm}
+              data-testid="redo-form"
+            >
+              Redo
+            </Button>
+          )}
           <Button
             type="submit"
             form={formId}
@@ -1625,6 +1778,7 @@ export function TransactionPanel({
                   ? `Schedule ${selectedAsset}`
                   : `Send ${selectedAsset}`}
           </Button>
+          </>
         )}
       </div>
 

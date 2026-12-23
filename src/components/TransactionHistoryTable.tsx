@@ -29,6 +29,8 @@ const MEMO_TRUNCATE_LENGTH = 20;
 /*  Types                                                             */
 /* ------------------------------------------------------------------ */
 
+import { paymentDraft, type PaymentDraft } from "@/lib/payment-draft";
+
 export type SortField = "createdAt" | "ledger" | "feePaid" | "operationCount";
 export type SortDirection = "asc" | "desc";
 
@@ -136,6 +138,7 @@ export function saveColumnVisibility(
   } catch {
     // Ignore storage quota or private-browsing errors
   }
+  onSendAgain?: (draft: PaymentDraft) => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -184,13 +187,14 @@ function compareValues(
   field: SortField,
   dir: SortDirection,
 ): number {
-  const aVal = a[field];
-  const bVal = b[field];
-  if (typeof aVal === "string" && typeof bVal === "string") {
-    return dir === "asc" ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
+  if (field === "createdAt") {
+    return dir === "asc"
+      ? a.createdAt.localeCompare(b.createdAt)
+      : b.createdAt.localeCompare(a.createdAt);
   }
-  const aNum = Number(aVal);
-  const bNum = Number(bVal);
+  // `feePaid` is a numeric string: compared as text, "1000" sorts below "200".
+  const aNum = Number(a[field]);
+  const bNum = Number(b[field]);
   return dir === "asc" ? aNum - bNum : bNum - aNum;
 }
 
@@ -608,6 +612,7 @@ export function TransactionHistoryTable({
   onExport,
   storageKey = COLUMN_VISIBILITY_STORAGE_KEY,
   defaultVisibleColumns,
+  onSendAgain,
 }: TransactionHistoryTableProps) {
   const { address, isConnected, network, client } = useSorokit();
   const [allTxs, setAllTxs] = useState<Transaction[]>([]);
@@ -869,6 +874,7 @@ export function TransactionHistoryTable({
                 <tbody>
                   {paged.map((tx) => {
                     const { date, time } = formatDate(tx.createdAt);
+                    const draft = onSendAgain && paymentDraft(tx, address);
                     return (
                       <tr
                         key={tx.hash}
@@ -959,6 +965,36 @@ export function TransactionHistoryTable({
                             </Badge>
                           </td>
                         )}
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-[13px] text-ink text-right font-mono">
+                          {tx.ledger}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="text-[13px] text-ink">{date}</span>
+                          <span className="block text-[10px] text-ink-3">
+                            {time}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-[13px] text-ink text-right font-mono">
+                          {tx.feePaid}
+                        </td>
+                        <td className="px-4 py-3 text-[13px] text-ink text-center">
+                          {tx.operationCount}
+                        </td>
+                        <td className="px-4 py-3">
+                          <Badge
+                            variant={tx.successful ? "success" : "error"}
+                            live
+                          >
+                            {tx.successful ? "Success" : "Failed"}
+                          </Badge>
+                          {draft && (
+                            <button type="button" className="ml-2 text-xs text-brand" onClick={() => onSendAgain?.(draft)}>
+                              Send Again
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}

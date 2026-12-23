@@ -266,4 +266,50 @@ describe("QRCode", () => {
       ).not.toBeInTheDocument();
     });
   });
+
+  describe("copy action", () => {
+    const mockWriteText = vi.fn().mockResolvedValue(undefined);
+
+    beforeEach(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: mockWriteText },
+        configurable: true,
+        writable: true,
+      });
+      mockWriteText.mockClear();
+    });
+
+    it("shows a copy button next to the QR code", () => {
+      render(<QRCode value={value} />);
+      expect(
+        screen.getByRole("button", { name: /copy value to clipboard/i }),
+      ).toBeInTheDocument();
+    });
+
+    it("copies the raw value to the clipboard when clicked", async () => {
+      render(<QRCode value={value} />);
+      fireEvent.click(
+        screen.getByRole("button", { name: /copy value to clipboard/i }),
+      );
+      await waitFor(() => expect(mockWriteText).toHaveBeenCalledWith(value));
+      expect(
+        screen.getByRole("button", { name: "Address copied" }),
+      ).toBeInTheDocument();
+    });
+
+    it("uses the label in the copy button's accessible name when provided", () => {
+      render(<QRCode value={value} label="Wallet address" />);
+      expect(
+        screen.getByRole("button", { name: /copy wallet address to clipboard/i }),
+      ).toBeInTheDocument();
+    });
+
+    it("does not render the copy action when generation failed", () => {
+      getContextSpy.mockReturnValue(null);
+      render(<QRCode value={value} />);
+      expect(
+        screen.queryByRole("button", { name: /copy value to clipboard/i }),
+      ).not.toBeInTheDocument();
+    });
+  });
 });

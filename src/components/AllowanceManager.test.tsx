@@ -615,3 +615,392 @@ describe("AllowanceManager — issue #917", () => {
     });
   });
 });
+
+// ─── Issue #1294: approval edge cases & tx sequencing ─────────────────────────
+describe("AllowanceManager — approval edge cases (issue #1294)", () => {
+  /** Largest Soroban i128 allowance amount — "max approval". */
+  const MAX_I128 = "170141183460469231731687303715884105727";
+  const ZERO_ALLOWANCE: AllowanceEntry = { ...MOCK_ALLOWANCE, amount: "0" };
+  const OTHER_ALLOWANCE: AllowanceEntry = {
+    ...MOCK_ALLOWANCE,
+    asset: "EURC",
+    tokenCode: "EURC",
+    spender: "CBOTHERSPENDERXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    spenderName: "Other Protocol",
+  };
+  const OK = { data: { hash: "h", ledger: 1, successful: true }, error: null, status: "success" };
+
+  type Allowance = SorokitClient["allowance"];
+  let api: {
+    getAllowances: ReturnType<typeof vi.fn>;
+    approveAllowance: ReturnType<typeof vi.fn>;
+    revokeAllowance: ReturnType<typeof vi.fn>;
+    estimateAllowanceFee: ReturnType<typeof vi.fn>;
+  };
+
+  /** A promise whose settlement the test controls, to hold a tx "in flight". */
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  /** Each getAllowances call returns the next list; the last one repeats. */
+  function mockClient(...lists: AllowanceEntry[][]) {
+    const getAllowances = vi.fn();
+    lists.forEach((list) => getAllowances.mockResolvedValueOnce({ data: list, error: null }));
+    getAllowances.mockResolvedValue({ data: lists.at(-1) ?? [], error: null });
+    api = {
+      getAllowances,
+      approveAllowance: vi.fn().mockResolvedValue(OK),
+      revokeAllowance: vi.fn().mockResolvedValue(OK),
+      estimateAllowanceFee: vi.fn(),
+    };
+    vi.mocked(getClient).mockReturnValue({
+      allowance: api as unknown as Allowance,
+    } as unknown as SorokitClient);
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(useSorokit).mockReturnValue({
+      address: ADDRESS,
+      isConnected: true,
+      get client() {
+        return getClient();
+      },
+    } as unknown as ReturnType<typeof useSorokit>);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function renderAndExpand(label = "DeFi Protocol") {
+    render(<AllowanceManager />);
+    act(() => { vi.advanceTimersByTime(0); });
+    fireEvent.click(await screen.findByText(new RegExp(label)));
+  }
+
+  const increaseButton = () => screen.getByTitle("Increase allowance");
+  const decreaseTrigger = () => screen.getByTitle("Decrease allowance");
+  const revokeTrigger = () => screen.getByTestId("revoke-allowance-0");
+
+  describe("approval from 0 to max", () => {
+    it("approves the full i128 max for a spender with a zero allowance, without precision loss", async () => {
+      mockClient([ZERO_ALLOWANCE], [{ ...ZERO_ALLOWANCE, amount: MAX_I128 }]);
+      render(<AllowanceManager />);
+      act(() => { vi.advanceTimersByTime(0); });
+      await screen.findByText(/DeFi Protocol/);
+
+      fireEvent.click(screen.getByRole("button", { name: "New allowance" }));
+      const form = within(screen.getByRole("form", { name: "New allowance" }));
+      fireEvent.change(form.getByLabelText("Token"), { target: { value: "USDC" } });
+      fireEvent.change(form.getByLabelText("Spender address"), {
+        target: { value: MOCK_ALLOWANCE.spender },
+      });
+      fireEvent.change(form.getByLabelText("Amount"), { target: { value: MAX_I128 } });
+      fireEvent.click(form.getByRole("button", { name: "Approve" }));
+
+      await waitFor(() => expect(api.approveAllowance).toHaveBeenCalledTimes(1));
+      expect(api.approveAllowance).toHaveBeenCalledWith({
+        sourceAccount: ADDRESS,
+        asset: "USDC",
+        spender: MOCK_ALLOWANCE.spender,
+        amount: MAX_I128, // passed through as a string, never via parseFloat
+      });
+      // The list is refreshed and the max amount renders with every digit.
+      expect(
+        await screen.findByText("170,141,183,460,469,231,731,687,303,715,884,105,727"),
+      ).toBeInTheDocument();
+      expect(api.getAllowances).toHaveBeenCalledTimes(2);
+    });
+
+    it("increases a zero allowance via the Increase action", async () => {
+      mockClient([ZERO_ALLOWANCE], [{ ...ZERO_ALLOWANCE, amount: "100.00" }]);
+      await renderAndExpand();
+
+      fireEvent.click(increaseButton());
+
+      await waitFor(() =>
+        expect(api.approveAllowance).toHaveBeenCalledWith({
+          sourceAccount: ADDRESS,
+          asset: "USDC",
+          spender: MOCK_ALLOWANCE.spender,
+          amount: "100.00",
+        }),
+      );
+      expect(await screen.findByText("100.00")).toBeInTheDocument();
+    });
+
+    it("does not allow decreasing an allowance that is already zero", async () => {
+      mockClient([ZERO_ALLOWANCE]);
+      await renderAndExpand();
+
+      fireEvent.click(decreaseTrigger());
+      for (const value of ["0", "0.01", "5"]) {
+        fireEvent.change(screen.getByLabelText("New Amount"), { target: { value } });
+        const buttons = screen.getAllByRole("button", { name: "Decrease" });
+        expect(buttons[buttons.length - 1]).toBeDisabled();
+      }
+      expect(api.approveAllowance).not.toHaveBeenCalled();
+    });
+
+    it("rejects a zero amount when creating an approval", async () => {
+      mockClient([MOCK_ALLOWANCE]);
+      render(<AllowanceManager />);
+      act(() => { vi.advanceTimersByTime(0); });
+      await screen.findByText(/DeFi Protocol/);
+
+      fireEvent.click(screen.getByRole("button", { name: "New allowance" }));
+      const form = within(screen.getByRole("form", { name: "New allowance" }));
+      fireEvent.change(form.getByLabelText("Token"), { target: { value: "USDC" } });
+      fireEvent.change(form.getByLabelText("Spender address"), {
+        target: { value: MOCK_ALLOWANCE.spender },
+      });
+      fireEvent.change(form.getByLabelText("Amount"), { target: { value: "0" } });
+
+      expect(form.getByRole("button", { name: "Approve" })).toBeDisabled();
+      fireEvent.submit(screen.getByRole("form", { name: "New allowance" }));
+      expect(api.approveAllowance).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("approval from non-zero to zero", () => {
+    it("does not send a decrease to 0 — revoke is the only path to zero", async () => {
+      mockClient([MOCK_ALLOWANCE]);
+      await renderAndExpand();
+
+      fireEvent.click(decreaseTrigger());
+      fireEvent.change(screen.getByLabelText("New Amount"), { target: { value: "0" } });
+      const buttons = screen.getAllByRole("button", { name: "Decrease" });
+      const confirm = buttons[buttons.length - 1];
+      expect(confirm).toBeDisabled();
+      fireEvent.click(confirm);
+      expect(api.approveAllowance).not.toHaveBeenCalled();
+    });
+
+    it("revokes a non-zero allowance and removes it from the refreshed list", async () => {
+      mockClient([MOCK_ALLOWANCE], []);
+      await renderAndExpand();
+
+      fireEvent.click(revokeTrigger());
+      fireEvent.click(screen.getByTestId("confirm-revoke"));
+
+      await waitFor(() => expect(api.revokeAllowance).toHaveBeenCalledTimes(1));
+      expect(api.revokeAllowance).toHaveBeenCalledWith({
+        sourceAccount: ADDRESS,
+        asset: "USDC",
+        spender: MOCK_ALLOWANCE.spender,
+      });
+      expect(await screen.findByText(/No allowances found/i)).toBeInTheDocument();
+      expect(screen.queryByText(/DeFi Protocol/)).not.toBeInTheDocument();
+      expect(api.approveAllowance).not.toHaveBeenCalled();
+    });
+
+    it("decreases to the smallest non-zero amount", async () => {
+      mockClient([MOCK_ALLOWANCE], [{ ...MOCK_ALLOWANCE, amount: "0.01" }]);
+      await renderAndExpand();
+
+      fireEvent.click(decreaseTrigger());
+      fireEvent.change(screen.getByLabelText("New Amount"), { target: { value: "0.01" } });
+      const buttons = screen.getAllByRole("button", { name: "Decrease" });
+      fireEvent.click(buttons[buttons.length - 1]);
+
+      await waitFor(() =>
+        expect(api.approveAllowance).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: "0.01" }),
+        ),
+      );
+      expect(await screen.findByText("0.01")).toBeInTheDocument();
+    });
+
+    it("keeps the allowance and shows the error when the revoke fails", async () => {
+      mockClient([MOCK_ALLOWANCE]);
+      api.revokeAllowance.mockResolvedValue({ data: null, error: "tx_bad_seq" });
+      await renderAndExpand();
+
+      fireEvent.click(revokeTrigger());
+      fireEvent.click(screen.getByTestId("confirm-revoke"));
+
+      expect(await screen.findByText(/tx_bad_seq/)).toBeInTheDocument();
+      // No reload after a failed tx.
+      expect(api.getAllowances).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("concurrent approval attempts", () => {
+    it("sends only one approve when Increase is double-clicked", async () => {
+      mockClient([MOCK_ALLOWANCE]);
+      const tx = deferred<typeof OK>();
+      api.approveAllowance.mockReturnValue(tx.promise);
+      await renderAndExpand();
+
+      const button = increaseButton();
+      fireEvent.click(button);
+      fireEvent.click(button);
+      fireEvent.click(button);
+
+      expect(api.approveAllowance).toHaveBeenCalledTimes(1);
+      expect(increaseButton()).toHaveTextContent("Processing...");
+      expect(increaseButton()).toBeDisabled();
+
+      await act(async () => {
+        tx.resolve(OK);
+      });
+      await waitFor(() => expect(increaseButton()).toBeEnabled());
+      expect(api.approveAllowance).toHaveBeenCalledTimes(1);
+    });
+
+    it("locks Decrease and Revoke on the same allowance while an approve is in flight", async () => {
+      mockClient([MOCK_ALLOWANCE]);
+      const tx = deferred<typeof OK>();
+      api.approveAllowance.mockReturnValue(tx.promise);
+      await renderAndExpand();
+
+      fireEvent.click(increaseButton());
+
+      expect(decreaseTrigger()).toBeDisabled();
+      expect(revokeTrigger()).toBeDisabled();
+      fireEvent.click(revokeTrigger());
+      expect(screen.queryByTestId("confirm-revoke")).not.toBeInTheDocument();
+      expect(api.revokeAllowance).not.toHaveBeenCalled();
+
+      await act(async () => {
+        tx.resolve(OK);
+      });
+      await waitFor(() => expect(revokeTrigger()).toBeEnabled());
+      expect(decreaseTrigger()).toBeEnabled();
+    });
+
+    it("locks Increase and Decrease while a revoke is in flight", async () => {
+      mockClient([MOCK_ALLOWANCE]);
+      const tx = deferred<typeof OK>();
+      api.revokeAllowance.mockReturnValue(tx.promise);
+      await renderAndExpand();
+
+      fireEvent.click(revokeTrigger());
+      fireEvent.click(screen.getByTestId("confirm-revoke"));
+
+      expect(increaseButton()).toBeDisabled();
+      expect(decreaseTrigger()).toBeDisabled();
+      fireEvent.click(increaseButton());
+      expect(api.approveAllowance).not.toHaveBeenCalled();
+
+      await act(async () => {
+        tx.resolve(OK);
+      });
+    });
+
+    it("sequences back-to-back approvals: each tx and its refresh finish before the next is sent", async () => {
+      mockClient([MOCK_ALLOWANCE]);
+      const first = deferred<typeof OK>();
+      const second = deferred<typeof OK>();
+      api.approveAllowance.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      await renderAndExpand();
+
+      fireEvent.click(increaseButton());
+      fireEvent.click(increaseButton()); // ignored: first still pending
+      expect(api.approveAllowance).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        first.resolve(OK);
+      });
+      await waitFor(() => expect(increaseButton()).toBeEnabled());
+
+      fireEvent.click(increaseButton());
+      expect(api.approveAllowance).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        second.resolve(OK);
+      });
+      await waitFor(() => expect(api.getAllowances).toHaveBeenCalledTimes(3));
+
+      // Order: approve #1 → refresh → approve #2 → refresh.
+      const [approve1, approve2] = api.approveAllowance.mock.invocationCallOrder;
+      const [, refresh1, refresh2] = api.getAllowances.mock.invocationCallOrder;
+      expect(approve1).toBeLessThan(refresh1);
+      expect(refresh1).toBeLessThan(approve2);
+      expect(approve2).toBeLessThan(refresh2);
+    });
+
+    it("releases the lock after a failed approval so the user can retry", async () => {
+      mockClient([MOCK_ALLOWANCE]);
+      api.approveAllowance
+        .mockRejectedValueOnce(new Error("Network timeout"))
+        .mockResolvedValueOnce(OK);
+      await renderAndExpand();
+
+      fireEvent.click(increaseButton());
+      expect(await screen.findByText(/Network timeout/)).toBeInTheDocument();
+
+      // The error view replaces the list; "Try again" reloads it, and the card
+      // comes back still expanded.
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(increaseButton()).toBeEnabled());
+      fireEvent.click(increaseButton());
+      await waitFor(() => expect(api.approveAllowance).toHaveBeenCalledTimes(2));
+    });
+
+    it("lets different allowances process independently", async () => {
+      mockClient([MOCK_ALLOWANCE, OTHER_ALLOWANCE]);
+      const tx = deferred<typeof OK>();
+      api.approveAllowance.mockReturnValueOnce(tx.promise);
+      await renderAndExpand("DeFi Protocol");
+
+      fireEvent.click(increaseButton());
+      expect(api.approveAllowance).toHaveBeenCalledTimes(1);
+
+      // Expanding the other allowance shows enabled actions despite the pending tx.
+      fireEvent.click(screen.getByText(/Other Protocol/));
+      expect(increaseButton()).toBeEnabled();
+      fireEvent.click(increaseButton());
+
+      await waitFor(() => expect(api.approveAllowance).toHaveBeenCalledTimes(2));
+      expect(api.approveAllowance.mock.calls[1][0]).toMatchObject({
+        asset: "EURC",
+        spender: OTHER_ALLOWANCE.spender,
+      });
+
+      await act(async () => {
+        tx.resolve(OK);
+      });
+    });
+
+    it("submits a new approval only once when the form is submitted twice", async () => {
+      mockClient([MOCK_ALLOWANCE]);
+      const tx = deferred<typeof OK>();
+      api.approveAllowance.mockReturnValue(tx.promise);
+      render(<AllowanceManager />);
+      act(() => { vi.advanceTimersByTime(0); });
+      await screen.findByText(/DeFi Protocol/);
+
+      fireEvent.click(screen.getByRole("button", { name: "New allowance" }));
+      const formEl = screen.getByRole("form", { name: "New allowance" });
+      const form = within(formEl);
+      fireEvent.change(form.getByLabelText("Token"), { target: { value: "XLM" } });
+      fireEvent.change(form.getByLabelText("Spender address"), {
+        target: { value: MOCK_ALLOWANCE.spender },
+      });
+      fireEvent.change(form.getByLabelText("Amount"), { target: { value: "10" } });
+
+      fireEvent.submit(formEl);
+      fireEvent.submit(formEl);
+
+      expect(api.approveAllowance).toHaveBeenCalledTimes(1);
+      expect(form.getByRole("button", { name: "Approving..." })).toBeDisabled();
+
+      await act(async () => {
+        tx.resolve(OK);
+      });
+      await waitFor(() =>
+        expect(screen.queryByRole("form", { name: "New allowance" })).not.toBeInTheDocument(),
+      );
+      expect(api.approveAllowance).toHaveBeenCalledTimes(1);
+    });
+  });
+});

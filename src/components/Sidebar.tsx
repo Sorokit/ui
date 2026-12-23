@@ -4,6 +4,7 @@ import {
   Blockchain01Icon,
   ChartLineDataIcon,
   CodeIcon,
+  Coins01Icon,
   Globe02Icon,
   Legal01Icon,
   Plant01Icon,
@@ -32,6 +33,7 @@ export type NavSection =
   | "recovery"
   | "charts"
   | "portfolio"
+  | "staking"
   | "farming"
   | "budget"
   | "nfts"
@@ -51,6 +53,7 @@ export const NAV: { id: NavSection; label: string; icon: IconSvgElement }[] = [
   { id: "recovery", label: "Recovery Assistant", icon: Shield02Icon },
   { id: "charts", label: "Advanced Charting", icon: ChartLineDataIcon },
   { id: "portfolio", label: "Portfolio Analytics", icon: Analytics01Icon },
+  { id: "staking", label: "Staking", icon: Coins01Icon },
   { id: "farming", label: "Yield Farming", icon: Plant01Icon },
   { id: "budget", label: "Budget Manager", icon: Wallet03Icon },
   { id: "nfts", label: "NFTs", icon: Blockchain01Icon },
