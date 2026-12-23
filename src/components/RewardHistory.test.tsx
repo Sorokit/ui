@@ -139,11 +139,13 @@ describe("RewardHistory — rendering", () => {
         chart.querySelectorAll("g > title"),
         (title) => title.textContent,
       );
-      expect(tooltips).toEqual([
-        "2024-11-01 (20 days ago): 1.2500 XLM",
-        "2024-11-20 (yesterday): 2.0000 XLM",
-        "2024-11-21 (today): 3.0000 XLM",
-      ]);
+      // The 30-day window (2024-10-23 to 2024-11-21) is padded with zero days.
+      expect(tooltips).toHaveLength(30);
+      expect(tooltips[0]).toBe("2024-10-23 (29 days ago): 0.0000 XLM");
+      expect(tooltips[9]).toBe("2024-11-01 (20 days ago): 1.2500 XLM");
+      expect(tooltips[10]).toBe("2024-11-02 (19 days ago): 0.0000 XLM");
+      expect(tooltips[28]).toBe("2024-11-20 (yesterday): 2.0000 XLM");
+      expect(tooltips[29]).toBe("2024-11-21 (today): 3.0000 XLM");
     } finally {
       vi.useRealTimers();
     }
@@ -180,6 +182,145 @@ describe("RewardHistory — rendering", () => {
       />,
     );
     expect(screen.getByText("abcdef…4321")).toBeInTheDocument();
+  });
+});
+
+// ─── Zero-reward days ─────────────────────────────────────────────────────────
+
+describe("RewardHistory — zero-reward days", () => {
+  const WEEK_START = "2026-12-01";
+  const WEEK_END = "2026-12-07";
+  const WEEK_DATES = [
+    "2026-12-01",
+    "2026-12-02",
+    "2026-12-03",
+    "2026-12-04",
+    "2026-12-05",
+    "2026-12-06",
+    "2026-12-07",
+  ];
+  // 2026-12-03 and 2026-12-07 are omitted from the input; 2026-12-05 is
+  // present with an explicit zero balance.
+  const SPARSE_DAILY: DailyReward[] = [
+    { date: "2026-12-01", totalXlm: 1.5 },
+    { date: "2026-12-02", totalXlm: 2.5 },
+    { date: "2026-12-04", totalXlm: 4 },
+    { date: "2026-12-05", totalXlm: 0 },
+    { date: "2026-12-06", totalXlm: 6 },
+  ];
+  const WEEK_EVENTS: RewardEvent[] = [
+    {
+      id: "w1",
+      date: "2026-12-01",
+      amount: "1.5",
+      validatorId: "VALIDATOR_ALPHA",
+    },
+  ];
+
+  function renderWeek() {
+    return render(
+      <RewardHistory
+        dailyRewards={SPARSE_DAILY}
+        events={WEEK_EVENTS}
+        validators={MOCK_VALIDATORS}
+        startDate={WEEK_START}
+        endDate={WEEK_END}
+      />,
+    );
+  }
+
+  it("renders a zero-height bar for every zero-reward day in a 7-day window", () => {
+    renderWeek();
+
+    const chart = screen.getByRole("img", {
+      name: /reward history bar chart/i,
+    });
+    const bars = Array.from(chart.querySelectorAll("rect"));
+    expect(bars).toHaveLength(7);
+    expect(bars.map((bar) => bar.getAttribute("data-date"))).toEqual(
+      WEEK_DATES,
+    );
+
+    // Omitted days and explicit zero entries both render with height 0.
+    expect(bars[2]).toHaveAttribute("height", "0");
+    expect(bars[4]).toHaveAttribute("height", "0");
+    expect(bars[6]).toHaveAttribute("height", "0");
+    expect(Number(bars[0].getAttribute("height"))).toBeGreaterThan(0);
+    expect(Number(bars[3].getAttribute("height"))).toBeGreaterThan(0);
+
+    const tooltips = Array.from(
+      chart.querySelectorAll("g > title"),
+      (title) => title.textContent,
+    );
+    expect(tooltips).toHaveLength(7);
+    expect(tooltips[2]).toContain("2026-12-03");
+    expect(tooltips[2]).toContain("0.0000 XLM");
+    expect(tooltips[4]).toContain("2026-12-05");
+    expect(tooltips[4]).toContain("0.0000 XLM");
+    expect(tooltips[6]).toContain("2026-12-07");
+    expect(tooltips[6]).toContain("0.0000 XLM");
+  });
+
+  it("aligns one x-axis label slot with each bar in the window", () => {
+    renderWeek();
+
+    const chart = screen.getByRole("img", {
+      name: /reward history bar chart/i,
+    });
+    const bars = Array.from(chart.querySelectorAll("rect"));
+    const axis = screen.getByTestId("reward-chart-axis");
+    const cells = screen.getAllByTestId("reward-axis-cell");
+
+    expect(cells).toHaveLength(bars.length);
+    expect(cells.map((cell) => cell.getAttribute("data-date"))).toEqual(
+      WEEK_DATES,
+    );
+    expect(cells[2]).toHaveTextContent("2026-12-03");
+    expect(cells[6]).toHaveTextContent("2026-12-07");
+    expect(axis.style.gridTemplateColumns).toBe("repeat(7, minmax(0, 1fr))");
+
+    const centers = bars.map(
+      (bar) =>
+        parseFloat(bar.getAttribute("x") ?? "0") +
+        parseFloat(bar.getAttribute("width") ?? "0") / 2,
+    );
+    const gaps = centers
+      .slice(1)
+      .map((center, index) => center - centers[index]);
+    gaps.forEach((gap) => expect(gap).toBeCloseTo(gaps[0], 5));
+  });
+
+  it("pads the default 30-day window with zero-reward days when no filters are set", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-04T12:00:00Z"));
+      render(
+        <RewardHistory
+          dailyRewards={[
+            { date: "2026-12-01", totalXlm: 1 },
+            { date: "2026-12-04", totalXlm: 2 },
+          ]}
+          events={[]}
+          validators={MOCK_VALIDATORS}
+        />,
+      );
+
+      const chart = screen.getByRole("img", {
+        name: /reward history bar chart/i,
+      });
+      const bars = Array.from(chart.querySelectorAll("rect"));
+      expect(bars).toHaveLength(REWARD_HISTORY_DAYS);
+      expect(bars[0]).toHaveAttribute("data-date", "2026-11-05");
+      expect(bars[bars.length - 1]).toHaveAttribute("data-date", "2026-12-04");
+      // 2026-12-01 is index 26; 2026-12-02 and 2026-12-03 are zero days.
+      expect(bars[27]).toHaveAttribute("data-date", "2026-12-02");
+      expect(bars[27]).toHaveAttribute("height", "0");
+      expect(bars[28]).toHaveAttribute("data-date", "2026-12-03");
+      expect(bars[28]).toHaveAttribute("height", "0");
+      expect(Number(bars[29].getAttribute("height"))).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -411,6 +411,7 @@ function AssetFilter({
   const [showSortDropdown, setShowSortDropdown] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const [addingCustom, setAddingCustom] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [customCode, setCustomCode] = useState("");
   const [customIssuer, setCustomIssuer] = useState("");
 
@@ -448,6 +449,18 @@ function AssetFilter({
   );
 
   const hasSelection = selectedKeys.size > 0 && allAssets.some((asset) => selectedKeys.has(getAssetKey(asset)));
+
+  const copyAllSelected = useCallback(() => {
+    const codes = allAssets
+      .filter((asset) => selectedKeys.has(getAssetKey(asset)))
+      .map(getAssetCode)
+      .join(", ");
+    if (!codes || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(codes).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  }, [allAssets, selectedKeys]);
 
   // ── Favorite check helper ──────────────────────────────────────────────────
   const isFav = useCallback(
@@ -764,6 +777,14 @@ function AssetFilter({
               icon={showFavoritesOnly ? StarFillIcon : StarIcon}
               size={14}
             />
+          </button>
+          <button
+            type="button"
+            disabled={!hasSelection}
+            onClick={copyAllSelected}
+            className="rounded-full px-2.5 py-1 text-[11px] font-medium text-brand disabled:text-ink-4"
+          >
+            {copied ? "Copied" : "Copy All"}
           </button>
           <button
             type="button"

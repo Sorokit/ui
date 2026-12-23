@@ -88,7 +88,11 @@ export function SorobanInvokeButton({
     )
       return;
 
-    // Cancel previous requests
+    // Cancel previous requests and any pending auto-reset from an earlier call
+    if (resetTimeoutRef.current !== null) {
+      clearTimeout(resetTimeoutRef.current);
+      resetTimeoutRef.current = null;
+    }
     abortControllerRef.current?.abort();
     abortControllerRef.current = new AbortController();
     const signal = abortControllerRef.current.signal;
@@ -126,6 +130,8 @@ export function SorobanInvokeButton({
       // Auto-reset after specified delay if autoResetAfter is provided
       if (autoResetAfter && autoResetAfter > 0) {
         resetTimeoutRef.current = setTimeout(() => {
+          resetTimeoutRef.current = null;
+          if (!isMountedRef.current) return;
           setState("idle");
           setResult(null);
           setError(null);
@@ -176,10 +182,12 @@ export function SorobanInvokeButton({
 
   // Cleanup timeout and pending request on unmount
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      if (resetTimeoutRef.current) {
+      if (resetTimeoutRef.current !== null) {
         clearTimeout(resetTimeoutRef.current);
+        resetTimeoutRef.current = null;
       }
       abortControllerRef.current?.abort();
     };
@@ -212,8 +220,9 @@ export function SorobanInvokeButton({
             type="button"
             aria-label="Reset invocation result"
             onClick={() => {
-              if (resetTimeoutRef.current) {
+              if (resetTimeoutRef.current !== null) {
                 clearTimeout(resetTimeoutRef.current);
+                resetTimeoutRef.current = null;
               }
               setState("idle");
               setResult(null);

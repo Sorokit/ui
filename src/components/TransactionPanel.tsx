@@ -13,6 +13,7 @@ import { useSorokit } from "@/context/useSorokit";
 import { useUndoHistory } from "@/hooks/useUndoHistory";
 import { logAuditEvent } from "@/lib/audit-log";
 import { type NetworkInfo, type TxResult } from "@/lib/client";
+import type { PaymentDraft } from "@/lib/payment-draft";
 import {
   cn,
   friendlyError,
@@ -114,6 +115,23 @@ export const MEMO_TYPES: { value: MemoType; label: string }[] = [
 const MEMO_HASH_HEX_LENGTH = 64;
 const MEMO_HASH_HEX_PATTERN = /^[0-9a-fA-F]{64}$/;
 
+/**
+ * Returns an error message when a text memo cannot be encoded as valid UTF-8
+ * (for example a lone UTF-16 surrogate from a pasted invalid byte sequence),
+ * otherwise null. Valid text, including emoji, round-trips unchanged through
+ * TextEncoder/TextDecoder. Issue #1215.
+ */
+export function getMemoTextUtf8Error(value: string): string | null {
+  if (value === "") return null;
+  try {
+    const encoded = new TextEncoder().encode(value);
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(encoded);
+    return decoded === value ? null : "Memo contains invalid UTF-8 characters";
+  } catch {
+    return "Memo contains invalid UTF-8 characters";
+  }
+}
+
 export interface MultiSendRow {
   id: string;
   destination: string;
@@ -135,6 +153,8 @@ function readFavoriteRecipients(): string[] {
   } catch {
     return [];
   }
+}
+
 /**
  * Default remaining-XLM level (after amount + fee) below which a low balance
  * warning is shown (#1255). Stellar accounts need a minimum reserve to stay
@@ -212,6 +232,11 @@ export function TransactionPanel({
   const [asset, setAsset] = useState("XLM");
   const [memoType, setMemoType] = useState<MemoType>("text");
   const [memo, setMemo] = useState(defaultMemo);
+  const [clearedForm, setClearedForm] = useState<{
+    dest: string;
+    amount: string;
+    memo: string;
+  } | null>(null);
   const [state, setState] = useState<State>("idle");
   const [receiptAmount, setReceiptAmount] = useState<string>();
   const [result, setResult] = useState<TxResult | null>(null);
@@ -352,6 +377,8 @@ export function TransactionPanel({
   const isMemoHashType = memoType === "hash" || memoType === "return";
   const isMemoHashValid =
     !isMemoHashType || (memo.trim() !== "" && MEMO_HASH_HEX_PATTERN.test(memo.trim()));
+  const memoUtf8Error =
+    memoType === "text" ? getMemoTextUtf8Error(memo) : null;
 
   // Get XLM balance from balances array
   const xlmBalance = balances.find((b) => b.asset === "XLM")?.balance || "0";
@@ -395,7 +422,8 @@ export function TransactionPanel({
     isAmountValid &&
     hasSufficientBalance &&
     isMemoIdValid &&
-    isMemoHashValid;
+    isMemoHashValid &&
+    memoUtf8Error === null;
 
   function addMultiRow() {
     setMultiRows((prev) => [
@@ -419,6 +447,26 @@ export function TransactionPanel({
     setMultiRows((prev) =>
       prev.map((r) => (r.id === id ? { ...r, ...updates } : r)),
     );
+  }
+
+  function redoForm() {
+    if (!clearedForm) return;
+    setDest(clearedForm.dest);
+    setAmount(clearedForm.amount);
+    setMemo(clearedForm.memo);
+    setDestDirty(true);
+    setAmountDirty(true);
+    setClearedForm(null);
+  }
+
+  function clearForm() {
+    if (dest || amount || memo) setClearedForm({ dest, amount, memo });
+    setDest("");
+    setAmount("");
+    setMemo("");
+    setDestDirty(false);
+    setAmountDirty(false);
+    setError(null);
   }
 
   function resetMultiSend() {
@@ -571,6 +619,13 @@ export function TransactionPanel({
     if (!address || !client) {
       setError("Wallet not connected");
       setState("error");
+      return;
+    }
+    const utf8Error = memoType === "text" ? getMemoTextUtf8Error(memo) : null;
+    if (utf8Error) {
+      setError(utf8Error);
+      setState("error");
+      onError?.(utf8Error);
       return;
     }
     isSubmittingRef.current = true;
@@ -1495,11 +1550,13 @@ export function TransactionPanel({
                     );
                   }}
                   error={
-                    memoType === "id" && memo.trim() !== "" && !isMemoIdValid
-                      ? "Memo ID must be an unsigned integer"
-                      : isMemoHashType && memo.trim() !== "" && !isMemoHashValid
-                        ? `Memo must be a ${MEMO_HASH_HEX_LENGTH}-character hex string`
-                        : undefined
+                    memoType === "text" && memoUtf8Error
+                      ? memoUtf8Error
+                      : memoType === "id" && memo.trim() !== "" && !isMemoIdValid
+                        ? "Memo ID must be an unsigned integer"
+                        : isMemoHashType && memo.trim() !== "" && !isMemoHashValid
+                          ? `Memo must be a ${MEMO_HASH_HEX_LENGTH}-character hex string`
+                          : undefined
                   }
                   disabled={state === "loading"}
                 />
@@ -1736,6 +1793,27 @@ export function TransactionPanel({
             New Transaction
           </Button>
         ) : (
+          <>
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            onClick={clearForm}
+            data-testid="clear-form"
+          >
+            Clear Form
+          </Button>
+          {clearedForm && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              onClick={redoForm}
+              data-testid="redo-form"
+            >
+              Redo
+            </Button>
+          )}
           <Button
             type="submit"
             form={formId}
@@ -1752,6 +1830,7 @@ export function TransactionPanel({
                   ? `Schedule ${selectedAsset}`
                   : `Send ${selectedAsset}`}
           </Button>
+          </>
         )}
       </div>
 

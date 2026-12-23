@@ -24,6 +24,7 @@
     "vite.config.ts",
     "vite.lib.config.ts",
     "playwright.config.ts",
+    "playwright.visual.config.ts",
     "e2e/**/*.ts"
   ]
 }

@@ -1,9 +1,10 @@
 import "@testing-library/jest-dom";
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import fs from "fs";
 import path from "path";
+import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { NavSection } from "@/components/Sidebar";
@@ -264,6 +265,27 @@ describe("Dashboard", () => {
       fireEvent.click(viewAllBtn);
 
       expect(await screen.findByTestId("screen-transactions")).toBeInTheDocument();
+    });
+
+    it("calls getHistory only once per mount even under React StrictMode (#1217)", async () => {
+      sorokitState.isConnected = true;
+      sorokitState.address = "GBRPYHIL2CI3WHGSUJGY6O7SROQOMJG7QBCACN4QPKUOQNXJDGONXHPA";
+      sorokitState.account = {
+        address: "GBRPYHIL2CI3WHGSUJGY6O7SROQOMJG7QBCACN4QPKUOQNXJDGONXHPA",
+      };
+      const getHistory = sorokitState.client.transaction.getHistory;
+      getHistory.mockClear();
+
+      render(
+        <StrictMode>
+          <Dashboard />
+        </StrictMode>,
+      );
+
+      await waitFor(() => expect(getHistory).toHaveBeenCalledTimes(1));
+      // Re-rendering the mounted dashboard must not trigger another fetch.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(getHistory).toHaveBeenCalledTimes(1);
     });
   });
 

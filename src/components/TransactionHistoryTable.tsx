@@ -6,15 +6,17 @@ import {
   Copy01Icon,
   Download01Icon,
   FilterIcon,
+  Setting06Icon,
   SortByDown01Icon,
   SortByUp01Icon,
   Tick01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { IconButton } from "@/components/ui/IconButton";
 import { Input } from "@/components/ui/Input";
 import { useSorokit } from "@/context/useSorokit";
 import type { NetworkInfo, Transaction } from "@/lib/client";
@@ -27,10 +29,47 @@ const MEMO_TRUNCATE_LENGTH = 20;
 /*  Types                                                             */
 /* ------------------------------------------------------------------ */
 
-import { paymentDraft, type PaymentDraft } from "@/lib/payment-draft";
+import { type PaymentDraft, paymentDraft } from "@/lib/payment-draft";
 
 export type SortField = "createdAt" | "ledger" | "feePaid" | "operationCount";
 export type SortDirection = "asc" | "desc";
+
+export type TransactionColumnKey =
+  | "hash"
+  | "ledger"
+  | "date"
+  | "fee"
+  | "ops"
+  | "memo"
+  | "status";
+
+export type ColumnVisibility = Record<TransactionColumnKey, boolean>;
+
+export const COLUMN_VISIBILITY_STORAGE_KEY =
+  "sorokit-transaction-history-columns";
+
+export const DEFAULT_COLUMN_VISIBILITY: ColumnVisibility = {
+  hash: true,
+  ledger: true,
+  date: true,
+  fee: true,
+  ops: true,
+  memo: true,
+  status: true,
+};
+
+const COLUMN_DEFINITIONS: ReadonlyArray<{
+  key: TransactionColumnKey;
+  label: string;
+}> = [
+  { key: "hash", label: "Hash" },
+  { key: "ledger", label: "Ledger" },
+  { key: "date", label: "Date" },
+  { key: "fee", label: "Fee" },
+  { key: "ops", label: "Ops" },
+  { key: "memo", label: "Memo" },
+  { key: "status", label: "Status" },
+];
 
 export interface TransactionFilters {
   status: "all" | "success" | "failed";
@@ -45,6 +84,60 @@ export interface TransactionHistoryTableProps {
   pageSize?: number;
   /** Optional callback for CSV export. If provided, called instead of DOM download. */
   onExport?: (csv: string) => void;
+  /** Optional localStorage key for persisting column visibility preferences. */
+  storageKey?: string;
+  /** Optional initial column visibility overrides when no saved preference exists. */
+  defaultVisibleColumns?: Partial<ColumnVisibility>;
+}
+
+/**
+ * Loads saved column visibility preferences from localStorage.
+ * Falls back to defaults when storage is unavailable, empty, invalid, or has all columns hidden.
+ */
+export function loadColumnVisibility(
+  storageKey: string = COLUMN_VISIBILITY_STORAGE_KEY,
+  defaults?: Partial<ColumnVisibility>,
+): ColumnVisibility {
+  const base: ColumnVisibility = {
+    ...DEFAULT_COLUMN_VISIBILITY,
+    ...defaults,
+  };
+  if (typeof window === "undefined") return base;
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return base;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return base;
+    }
+    const record = parsed as Record<string, unknown>;
+    const merged: ColumnVisibility = { ...base };
+    for (const { key } of COLUMN_DEFINITIONS) {
+      if (typeof record[key] === "boolean") {
+        merged[key] = record[key];
+      }
+    }
+    // Guard against corrupted preferences hiding every column
+    const hasAnyVisible = COLUMN_DEFINITIONS.some(({ key }) => merged[key]);
+    return hasAnyVisible ? merged : base;
+  } catch {
+    return base;
+  }
+}
+
+/**
+ * Persists column visibility preferences to localStorage.
+ */
+export function saveColumnVisibility(
+  visibility: ColumnVisibility,
+  storageKey: string = COLUMN_VISIBILITY_STORAGE_KEY,
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify(visibility));
+  } catch {
+    // Ignore storage quota or private-browsing errors
+  }
   onSendAgain?: (draft: PaymentDraft) => void;
 }
 
@@ -391,6 +484,125 @@ function SortHeader({
 }
 
 /* ------------------------------------------------------------------ */
+/*  Column Settings Menu                                               */
+/* ------------------------------------------------------------------ */
+
+interface ColumnSettingsMenuProps {
+  visibleColumns: ColumnVisibility;
+  onToggle: (column: TransactionColumnKey) => void;
+  onReset: () => void;
+}
+
+function ColumnSettingsMenu({
+  visibleColumns,
+  onToggle,
+  onReset,
+}: ColumnSettingsMenuProps) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !rootRef.current?.contains(event.target)
+      ) {
+        setOpen(false);
+      }
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [open]);
+
+  const visibleCount = COLUMN_DEFINITIONS.filter(
+    ({ key }) => visibleColumns[key],
+  ).length;
+  const allVisible = visibleCount === COLUMN_DEFINITIONS.length;
+
+  return (
+    <div ref={rootRef} className="relative">
+      <IconButton
+        variant="secondary"
+        size="sm"
+        aria-label="Customize columns"
+        aria-expanded={open}
+        aria-controls={panelId}
+        aria-haspopup="dialog"
+        onClick={() => setOpen((current) => !current)}
+        icon={
+          <HugeiconsIcon
+            icon={Setting06Icon}
+            size={14}
+            color="currentColor"
+            strokeWidth={1.5}
+          />
+        }
+      />
+      {open && (
+        <div
+          id={panelId}
+          role="dialog"
+          aria-label="Customize columns"
+          className="absolute right-0 top-full z-50 mt-2 w-48 rounded-lg border border-line bg-surface p-3 shadow-lg"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">
+              Columns
+            </span>
+            {!allVisible && (
+              <button
+                type="button"
+                onClick={onReset}
+                className="text-[11px] font-medium text-brand hover:underline"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+          <div className="flex flex-col gap-1.5">
+            {COLUMN_DEFINITIONS.map(({ key, label }) => {
+              const checked = visibleColumns[key];
+              const isLastVisible = checked && visibleCount <= 1;
+              return (
+                <label
+                  key={key}
+                  className={cn(
+                    "flex items-center gap-2 text-[12px] text-ink select-none py-0.5",
+                    isLastVisible
+                      ? "opacity-60 cursor-not-allowed"
+                      : "cursor-pointer",
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={isLastVisible}
+                    onChange={() => onToggle(key)}
+                    className="h-3.5 w-3.5 rounded border-line accent-brand"
+                  />
+                  <span>{label}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /*  Transaction History Table                                          */
 /* ------------------------------------------------------------------ */
 
@@ -398,6 +610,8 @@ export function TransactionHistoryTable({
   className,
   pageSize = PAGE_SIZE,
   onExport,
+  storageKey = COLUMN_VISIBILITY_STORAGE_KEY,
+  defaultVisibleColumns,
   onSendAgain,
 }: TransactionHistoryTableProps) {
   const { address, isConnected, network, client } = useSorokit();
@@ -415,6 +629,33 @@ export function TransactionHistoryTable({
     amountTo: "",
   });
   const [showFilters, setShowFilters] = useState(false);
+  const [visibleColumns, setVisibleColumns] = useState<ColumnVisibility>(() =>
+    loadColumnVisibility(storageKey, defaultVisibleColumns),
+  );
+
+  const handleToggleColumn = useCallback(
+    (column: TransactionColumnKey) => {
+      setVisibleColumns((prev) => {
+        const nextChecked = !prev[column];
+        if (!nextChecked) {
+          const remaining = COLUMN_DEFINITIONS.filter(
+            ({ key }) => key !== column && prev[key],
+          ).length;
+          if (remaining === 0) return prev;
+        }
+        const next: ColumnVisibility = { ...prev, [column]: nextChecked };
+        saveColumnVisibility(next, storageKey);
+        return next;
+      });
+    },
+    [storageKey],
+  );
+
+  const handleResetColumns = useCallback(() => {
+    const reset: ColumnVisibility = { ...DEFAULT_COLUMN_VISIBILITY };
+    setVisibleColumns(reset);
+    saveColumnVisibility(reset, storageKey);
+  }, [storageKey]);
 
   // Fetch all transactions
   useEffect(() => {
@@ -478,7 +719,7 @@ export function TransactionHistoryTable({
   return (
     <div
       className={cn(
-        "rounded-xl border border-line bg-surface overflow-hidden",
+        "rounded-xl border border-line bg-surface",
         className,
       )}
     >
@@ -498,6 +739,11 @@ export function TransactionHistoryTable({
           {loading && (
             <span className="w-4 h-4 border border-ink-3 border-t-transparent rounded-full animate-spin" />
           )}
+          <ColumnSettingsMenu
+            visibleColumns={visibleColumns}
+            onToggle={handleToggleColumn}
+            onReset={handleResetColumns}
+          />
           {allTxs.length > 0 && (
             <Button
               variant="secondary"
@@ -564,48 +810,65 @@ export function TransactionHistoryTable({
                 <thead>
                   <tr className="border-b border-line">
                     <th className="text-[11px] font-semibold text-ink-3 uppercase tracking-wider px-4 py-3 text-left w-10" />
-                    <SortHeader
-                      label="Hash"
-                      field="createdAt"
-                      currentField={sortField}
-                      direction={sortDir}
-                      onChange={handleSort}
-                    />
-                    <SortHeader
-                      label="Ledger"
-                      field="ledger"
-                      currentField={sortField}
-                      direction={sortDir}
-                      onChange={handleSort}
-                      className="w-20 text-right"
-                    />
-                    <SortHeader
-                      label="Date"
-                      field="createdAt"
-                      currentField={sortField}
-                      direction={sortDir}
-                      onChange={handleSort}
-                      className="w-36"
-                    />
-                    <SortHeader
-                      label="Fee"
-                      field="feePaid"
-                      currentField={sortField}
-                      direction={sortDir}
-                      onChange={handleSort}
-                      className="w-28 text-right"
-                    />
-                    <SortHeader
-                      label="Ops"
-                      field="operationCount"
-                      currentField={sortField}
-                      direction={sortDir}
-                      onChange={handleSort}
-                      className="w-16 text-center"
-                    />
-                    <th className="text-[11px] font-semibold text-ink-3 uppercase tracking-wider px-4 py-3 text-left w-24">
-                      Status
-                    </th>
+                    {visibleColumns.hash && (
+                      <SortHeader
+                        label="Hash"
+                        field="createdAt"
+                        currentField={sortField}
+                        direction={sortDir}
+                        onChange={handleSort}
+                      />
+                    )}
+                    {visibleColumns.ledger && (
+                      <SortHeader
+                        label="Ledger"
+                        field="ledger"
+                        currentField={sortField}
+                        direction={sortDir}
+                        onChange={handleSort}
+                        className="w-20 text-right"
+                      />
+                    )}
+                    {visibleColumns.date && (
+                      <SortHeader
+                        label="Date"
+                        field="createdAt"
+                        currentField={sortField}
+                        direction={sortDir}
+                        onChange={handleSort}
+                        className="w-36"
+                      />
+                    )}
+                    {visibleColumns.fee && (
+                      <SortHeader
+                        label="Fee"
+                        field="feePaid"
+                        currentField={sortField}
+                        direction={sortDir}
+                        onChange={handleSort}
+                        className="w-28 text-right"
+                      />
+                    )}
+                    {visibleColumns.ops && (
+                      <SortHeader
+                        label="Ops"
+                        field="operationCount"
+                        currentField={sortField}
+                        direction={sortDir}
+                        onChange={handleSort}
+                        className="w-16 text-center"
+                      />
+                    )}
+                    {visibleColumns.memo && (
+                      <th className="text-[11px] font-semibold text-ink-3 uppercase tracking-wider px-4 py-3 text-left w-36">
+                        Memo
+                      </th>
+                    )}
+                    {visibleColumns.status && (
+                      <th className="text-[11px] font-semibold text-ink-3 uppercase tracking-wider px-4 py-3 text-left w-24">
+                        Status
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -624,41 +887,84 @@ export function TransactionHistoryTable({
                         <td className="px-4 py-3">
                           <StatusIcon successful={tx.successful} />
                         </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-1">
-                            {(() => {
-                              const url = explorerTxUrl(network, tx.hash);
-                              return url ? (
-                                <a
-                                  data-txhash
-                                  href={url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-[13px] text-ink font-mono hover:underline hover:text-brand inline-flex items-center gap-1"
-                                >
-                                  {truncateAddress(tx.hash, 8, 6)}
-                                  <span aria-hidden="true" className="opacity-60">
-                                    ↗
+                        {visibleColumns.hash && (
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-1">
+                              {(() => {
+                                const url = explorerTxUrl(network, tx.hash);
+                                return url ? (
+                                  <a
+                                    data-txhash
+                                    href={url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-[13px] text-ink font-mono hover:underline hover:text-brand inline-flex items-center gap-1"
+                                  >
+                                    {truncateAddress(tx.hash, 8, 6)}
+                                    <span
+                                      aria-hidden="true"
+                                      className="opacity-60"
+                                    >
+                                      ↗
+                                    </span>
+                                  </a>
+                                ) : (
+                                  <span
+                                    data-txhash
+                                    className="text-[13px] text-ink font-mono"
+                                  >
+                                    {truncateAddress(tx.hash, 8, 6)}
                                   </span>
-                                </a>
-                              ) : (
-                                <span
-                                  data-txhash
-                                  className="text-[13px] text-ink font-mono"
-                                >
-                                  {truncateAddress(tx.hash, 8, 6)}
-                                </span>
-                              );
-                            })()}
-                            <CopyHashButton hash={tx.hash} />
-                          </div>
-                          {tx.memo && (
-                            <span
-                              className="block text-[10px] text-ink-3 mt-0.5"
-                              title={tx.memo}
-                            >
-                              {truncateMemo(tx.memo)}
+                                );
+                              })()}
+                              <CopyHashButton hash={tx.hash} />
+                            </div>
+                          </td>
+                        )}
+                        {visibleColumns.ledger && (
+                          <td className="px-4 py-3 text-[13px] text-ink text-right font-mono">
+                            {tx.ledger}
+                          </td>
+                        )}
+                        {visibleColumns.date && (
+                          <td className="px-4 py-3">
+                            <span className="text-[13px] text-ink">{date}</span>
+                            <span className="block text-[10px] text-ink-3">
+                              {time}
                             </span>
+                          </td>
+                        )}
+                        {visibleColumns.fee && (
+                          <td className="px-4 py-3 text-[13px] text-ink text-right font-mono">
+                            {tx.feePaid}
+                          </td>
+                        )}
+                        {visibleColumns.ops && (
+                          <td className="px-4 py-3 text-[13px] text-ink text-center">
+                            {tx.operationCount}
+                          </td>
+                        )}
+                        {visibleColumns.memo && (
+                          <td className="px-4 py-3 text-[12px] text-ink-3">
+                            {tx.memo ? (
+                              <span title={tx.memo}>
+                                {truncateMemo(tx.memo)}
+                              </span>
+                            ) : (
+                              <span aria-hidden="true">—</span>
+                            )}
+                          </td>
+                        )}
+                        {visibleColumns.status && (
+                          <td className="px-4 py-3">
+                            <Badge
+                              variant={tx.successful ? "success" : "error"}
+                              live
+                            >
+                              {tx.successful ? "Success" : "Failed"}
+                            </Badge>
+                          </td>
+                        )}
                           )}
                         </td>
                         <td className="px-4 py-3 text-[13px] text-ink text-right font-mono">
@@ -723,45 +1029,60 @@ export function TransactionHistoryTable({
                   <StatusIcon successful={tx.successful} />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      {(() => {
-                        const url = explorerTxUrl(network, tx.hash);
-                        return url ? (
-                          <a
-                            data-txhash
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-[13px] text-ink font-mono truncate hover:underline hover:text-brand"
-                          >
-                            {truncateAddress(tx.hash, 8, 6)}
-                          </a>
-                        ) : (
-                          <span
-                            data-txhash
-                            className="text-[13px] text-ink font-mono truncate"
-                          >
-                            {truncateAddress(tx.hash, 8, 6)}
-                          </span>
-                        );
-                      })()}
-                      <Badge
-                        variant={tx.successful ? "success" : "error"}
-                        live
-                        className="shrink-0"
+                      {visibleColumns.hash && (
+                        <>
+                          {(() => {
+                            const url = explorerTxUrl(network, tx.hash);
+                            return url ? (
+                              <a
+                                data-txhash
+                                href={url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[13px] text-ink font-mono truncate hover:underline hover:text-brand"
+                              >
+                                {truncateAddress(tx.hash, 8, 6)}
+                              </a>
+                            ) : (
+                              <span
+                                data-txhash
+                                className="text-[13px] text-ink font-mono truncate"
+                              >
+                                {truncateAddress(tx.hash, 8, 6)}
+                              </span>
+                            );
+                          })()}
+                          <CopyHashButton hash={tx.hash} />
+                        </>
+                      )}
+                      {visibleColumns.status && (
+                        <Badge
+                          variant={tx.successful ? "success" : "error"}
+                          live
+                          className="shrink-0"
+                        >
+                          {tx.successful ? "Success" : "Failed"}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="flex items-center flex-wrap gap-2 mt-0.5 text-[11px] text-ink-3">
+                      {visibleColumns.ledger && <span>Ledger {tx.ledger}</span>}
+                      {visibleColumns.date && (
+                        <span>
+                          {date} {time}
+                        </span>
+                      )}
+                      {visibleColumns.fee && <span>{tx.feePaid} stroops</span>}
+                      {visibleColumns.ops && <span>{tx.operationCount} ops</span>}
+                    </div>
+                    {visibleColumns.memo && tx.memo && (
+                      <div
+                        className="mt-0.5 text-[10px] text-ink-3 truncate"
+                        title={tx.memo}
                       >
-                        {tx.successful ? "Success" : "Failed"}
-                      </Badge>
-                      <CopyHashButton hash={tx.hash} />
-                    </div>
-                    <div className="flex items-center gap-2 mt-0.5 text-[11px] text-ink-3">
-                      <span>Ledger {tx.ledger}</span>
-                      <span>·</span>
-                      <span>
-                        {date} {time}
-                      </span>
-                      <span>·</span>
-                      <span>{tx.feePaid} stroops</span>
-                    </div>
+                        {truncateMemo(tx.memo)}
+                      </div>
+                    )}
                   </div>
                 </div>
               );

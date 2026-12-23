@@ -1,5 +1,5 @@
 import { act,fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSorokit } from "@/context/useSorokit";
 import type { Nft } from "@/lib/client";
@@ -736,6 +736,54 @@ describe("NFTGallery — search", () => {
     });
   });
 
+  it("matches collection names case-insensitively ('art' finds 'ART Collection')", async () => {
+    const artNft = makeNft({
+      id: "nft-art-1",
+      tokenId: "1",
+      collectionId: "col-art",
+      collectionName: "ART Collection",
+      metadata: { name: "Genesis Piece #1", attributes: [], image: undefined },
+    });
+    vi.mocked(getClient).mockReturnValue(
+      makeClient({ data: [artNft, NFT_1], error: null }) as unknown as ReturnType<typeof getClient>
+    );
+
+    render(<NFTGallery />);
+    await waitFor(() => screen.getAllByTestId("nft-card"));
+    fireEvent.change(screen.getByRole("searchbox", { name: /search nfts/i }), {
+      target: { value: "art" },
+    });
+    await waitFor(() => {
+      expect(screen.getAllByTestId("nft-card")).toHaveLength(1);
+      expect(screen.getByText("Genesis Piece #1")).toBeInTheDocument();
+      expect(screen.queryByText("Cool Cat #1")).not.toBeInTheDocument();
+    });
+  });
+
+  it("matches collection names when the query is uppercase or mixed case", async () => {
+    render(<NFTGallery />);
+    await waitFor(() => screen.getAllByTestId("nft-card"));
+    fireEvent.change(screen.getByRole("searchbox", { name: /search nfts/i }), {
+      target: { value: "MUTANT apes" },
+    });
+    await waitFor(() => {
+      expect(screen.getAllByTestId("nft-card")).toHaveLength(1);
+      expect(screen.getByText("Mutant Ape #1")).toBeInTheDocument();
+    });
+  });
+
+  it("matches NFT names case-insensitively", async () => {
+    render(<NFTGallery />);
+    await waitFor(() => screen.getAllByTestId("nft-card"));
+    fireEvent.change(screen.getByRole("searchbox", { name: /search nfts/i }), {
+      target: { value: "COOL CAT #2" },
+    });
+    await waitFor(() => {
+      expect(screen.getAllByTestId("nft-card")).toHaveLength(1);
+      expect(screen.getByText("Cool Cat #2")).toBeInTheDocument();
+    });
+  });
+
   it("shows no-match message when search yields no results", async () => {
     render(<NFTGallery />);
     await waitFor(() => screen.getAllByTestId("nft-card"));
@@ -1246,6 +1294,85 @@ describe("NFTGallery — Bulk Send dialog", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(/Tx failed/);
     });
+  });
+});
+
+// ─── image unloading (#1216) ──────────────────────────────────────────────────
+
+class MockIntersectionObserver {
+  static instances: MockIntersectionObserver[] = [];
+  callback: IntersectionObserverCallback;
+  disconnected = false;
+
+  constructor(callback: IntersectionObserverCallback) {
+    this.callback = callback;
+    MockIntersectionObserver.instances.push(this);
+  }
+
+  observe() {}
+  unobserve() {}
+  disconnect() {
+    this.disconnected = true;
+  }
+
+  trigger(isIntersecting: boolean) {
+    this.callback(
+      [{ isIntersecting } as IntersectionObserverEntry],
+      this as unknown as IntersectionObserver,
+    );
+  }
+}
+
+describe("NFTGallery — image unloading (#1216)", () => {
+  const lazyNft = makeNft({
+    id: "lazy-1",
+    metadata: {
+      name: "Lazy Cat",
+      description: "lazy loaded",
+      image: "https://example.com/lazy.png",
+      attributes: [],
+    },
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    MockIntersectionObserver.instances = [];
+    vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
+    vi.mocked(useSorokit).mockReturnValue(makeConnectedContext());
+    vi.mocked(getClient).mockReturnValue(
+      makeClient({ data: [lazyNft], error: null }) as unknown as ReturnType<typeof getClient>,
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("unloads the image when hidden, reloads when visible, and releases it on unmount", async () => {
+    const { unmount } = render(<NFTGallery />);
+    const img = await screen.findByAltText("Lazy Cat");
+    expect(img).toHaveAttribute("src", "https://example.com/lazy.png");
+    expect(MockIntersectionObserver.instances.length).toBeGreaterThan(0);
+
+    // Grid hidden / scrolled off-screen: src is dropped so the browser frees it.
+    act(() => {
+      MockIntersectionObserver.instances.forEach((observer) => observer.trigger(false));
+    });
+    await waitFor(() => expect(img).not.toHaveAttribute("src"));
+
+    // Visible again: the image is requested again.
+    act(() => {
+      MockIntersectionObserver.instances.forEach((observer) => observer.trigger(true));
+    });
+    await waitFor(() =>
+      expect(img).toHaveAttribute("src", "https://example.com/lazy.png"),
+    );
+
+    // Unmount: src is removed and observers disconnected.
+    const removeAttribute = vi.spyOn(img, "removeAttribute");
+    unmount();
+    expect(removeAttribute).toHaveBeenCalledWith("src");
+    expect(MockIntersectionObserver.instances.every((observer) => observer.disconnected)).toBe(true);
   });
 });
 
