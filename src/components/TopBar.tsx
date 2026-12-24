@@ -46,14 +46,28 @@ export function TopBar({
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     const storedTheme = localStorage.getItem("sorokit-theme");
     if (storedTheme === "light" || storedTheme === "dark") return storedTheme;
-    return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    return window.matchMedia?.("(prefers-color-scheme: light)").matches
+      ? "light"
+      : "dark";
   });
   const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("sorokit-theme", theme);
   }, [theme]);
+
+  // Follow the system preference until the user picks a theme explicitly.
+  useEffect(() => {
+    const media = window.matchMedia?.("(prefers-color-scheme: light)");
+    if (!media) return;
+    const onChange = (e: MediaQueryListEvent) => {
+      const stored = localStorage.getItem("sorokit-theme");
+      if (stored === "light" || stored === "dark") return;
+      setTheme(e.matches ? "light" : "dark");
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
 
   // Banner errors have no toast, so copy them into the notification history.
   useEffect(() => {
@@ -64,7 +78,9 @@ export function TopBar({
   }, [error, recordNotification]);
 
   const toggleTheme = () => {
-    setTheme((current) => (current === "dark" ? "light" : "dark"));
+    const next = theme === "dark" ? "light" : "dark";
+    localStorage.setItem("sorokit-theme", next);
+    setTheme(next);
   };
 
   const openNotifications = () => {

@@ -20,10 +20,37 @@ beforeEach(() => {
 describe("AddressDisplay", () => {
   const address = "GBAMQXTQ7IQKPZXJKZJQZJQZJQZJQZJQZJQZJQZJQZJQZJQZJQZJQQQQ";
 
+  describe("responsive truncation (#1273)", () => {
+    it("shows 4/4 truncation on mobile", () => {
+      vi.stubGlobal("innerWidth", 375);
+      render(<AddressDisplay address={address} />);
+
+      expect(screen.getByText("GBAM...QQQQ")).toBeInTheDocument();
+      expect(screen.getByText("GBAM...QQQQ")).toHaveAttribute("title", address);
+      vi.unstubAllGlobals();
+    });
+
+    it("shows 6/6 truncation on tablet", () => {
+      vi.stubGlobal("innerWidth", 768);
+      render(<AddressDisplay address={address} />);
+
+      expect(screen.getByText("GBAMQX...ZJQQQQ")).toBeInTheDocument();
+      vi.unstubAllGlobals();
+    });
+
+    it("shows 8/8 truncation on desktop", () => {
+      vi.stubGlobal("innerWidth", 1280);
+      render(<AddressDisplay address={address} />);
+
+      expect(screen.getByText("GBAMQXTQ...JQZJQQQQ")).toBeInTheDocument();
+      vi.unstubAllGlobals();
+    });
+  });
+
   describe("basic render", () => {
     it("renders truncated address and copy button with correct aria-label", async () => {
       render(<AddressDisplay address={address} />);
-      expect(screen.getByText("GBAMQXTQ...ZJQQQQ")).toBeInTheDocument();
+      expect(screen.getByText("GBAMQXTQ...JQZJQQQQ")).toBeInTheDocument();
       const copyBtn = screen.getByRole("button", { name: "Copy address to clipboard" });
       expect(copyBtn).toBeInTheDocument();
       expect(copyBtn).not.toHaveAttribute("tabindex", "-1");
@@ -112,7 +139,7 @@ describe("AddressDisplay", () => {
 
     it("does not add select-all when showFull is false", () => {
       render(<AddressDisplay address={address} />);
-      const el = screen.getByText("GBAMQXTQ...ZJQQQQ");
+      const el = screen.getByText("GBAMQXTQ...JQZJQQQQ");
       expect(el.className).not.toContain("select-all");
     });
   });
@@ -204,20 +231,20 @@ describe("AddressDisplay", () => {
     it("does not show masked format by default", () => {
       render(<AddressDisplay address={address} />);
       expect(screen.queryByText("GBAM···QQQQ")).not.toBeInTheDocument();
-      expect(screen.getByText("GBAMQXTQ...ZJQQQQ")).toBeInTheDocument();
+      expect(screen.getByText("GBAMQXTQ...JQZJQQQQ")).toBeInTheDocument();
     });
   });
 
   describe("mono prop", () => {
     it("applies font-mono class when mono is true", () => {
       render(<AddressDisplay address={address} mono />);
-      const el = screen.getByText("GBAMQXTQ...ZJQQQQ");
+      const el = screen.getByText("GBAMQXTQ...JQZJQQQQ");
       expect(el.className).toContain("font-mono");
     });
 
     it("does not apply font-mono by default", () => {
       render(<AddressDisplay address={address} />);
-      const el = screen.getByText("GBAMQXTQ...ZJQQQQ");
+      const el = screen.getByText("GBAMQXTQ...JQZJQQQQ");
       expect(el.className).not.toContain("font-mono");
     });
   });

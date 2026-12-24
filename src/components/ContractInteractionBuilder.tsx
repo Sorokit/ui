@@ -1,4 +1,4 @@
-import { Copy01Icon } from "@hugeicons/core-free-icons";
+import { CircleXIcon, Copy01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useCallback, useId, useMemo, useState } from "react";
 
@@ -43,6 +43,9 @@ const COMPLEX_ARG_TYPES: ReadonlySet<string> = new Set([
 /** Soroban contract IDs are exactly 56 chars: `C` + 55 base32 characters. */
 const CONTRACT_ID_PATTERN = /^C[A-Z2-7]{55}$/;
 
+/** Maximum length of the raw parse error displayed in the spec error banner (#1036). */
+const MAX_SPEC_ERROR_LENGTH = 200;
+
 interface ContractMethodArg {
   name: string;
   type: SorobanType;
@@ -59,6 +62,158 @@ interface ContractMethod {
 export interface ContractSpec {
   contractId: string;
   methods: ContractMethod[];
+}
+
+interface ParsedSpecResult {
+  spec: ContractSpec | undefined;
+  error: string | null;
+  rawSpecText: string | null;
+}
+
+function truncateSpecError(
+  message: string,
+  maxLength: number = MAX_SPEC_ERROR_LENGTH,
+): string {
+  const trimmed = message.trim();
+  if (trimmed.length <= maxLength) return trimmed;
+  return `${trimmed.slice(0, maxLength - 1)}…`;
+}
+
+function serializeRawSpec(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  try {
+    return JSON.stringify(raw, null, 2) ?? String(raw);
+  } catch {
+    return String(raw);
+  }
+}
+
+function validateContractSpecObject(
+  candidate: unknown,
+): { spec: ContractSpec; error: null } | { spec: undefined; error: string } {
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+    return {
+      spec: undefined,
+      error:
+        'Contract spec must be a JSON object with "contractId" and "methods" fields.',
+    };
+  }
+
+  const record = candidate as Record<string, unknown>;
+  if (typeof record.contractId !== "string") {
+    return {
+      spec: undefined,
+      error: 'Missing required field "contractId" (expected a string).',
+    };
+  }
+
+  if (!Array.isArray(record.methods)) {
+    return {
+      spec: undefined,
+      error: 'Missing required field "methods" (expected an array).',
+    };
+  }
+
+  for (let i = 0; i < record.methods.length; i++) {
+    const method = record.methods[i];
+    if (
+      !method ||
+      typeof method !== "object" ||
+      Array.isArray(method) ||
+      typeof (method as Record<string, unknown>).name !== "string" ||
+      !(method as Record<string, unknown>).name ||
+      !Array.isArray((method as Record<string, unknown>).args)
+    ) {
+      return {
+        spec: undefined,
+        error: `Invalid method entry at index ${i}: expected an object with "name" and "args".`,
+      };
+    }
+  }
+
+  return { spec: candidate as ContractSpec, error: null };
+}
+
+/**
+ * Parses and validates a contract spec prop (either a raw JSON string or a
+ * pre-parsed object) without swallowing errors (#1036). Returns the validated
+ * spec or a truncated error message alongside the raw spec text for debugging.
+ */
+function parseContractSpec(
+  rawSpec: ContractSpec | string | undefined,
+): ParsedSpecResult {
+  if (rawSpec === undefined) {
+    return { spec: undefined, error: null, rawSpecText: null };
+  }
+
+  if (typeof rawSpec === "string") {
+    if (!rawSpec.trim()) {
+      return {
+        spec: undefined,
+        error: truncateSpecError("Contract spec JSON is empty."),
+        rawSpecText: rawSpec,
+      };
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawSpec);
+    } catch (err) {
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      return {
+        spec: undefined,
+        error: truncateSpecError(rawMessage),
+        rawSpecText: rawSpec,
+      };
+    }
+
+    const validated = validateContractSpecObject(parsed);
+    if (validated.error !== null) {
+      return {
+        spec: undefined,
+        error: truncateSpecError(validated.error),
+        rawSpecText: rawSpec,
+      };
+    }
+
+    return { spec: validated.spec, error: null, rawSpecText: null };
+  }
+
+  const validated = validateContractSpecObject(rawSpec);
+  if (validated.error !== null) {
+    return {
+      spec: undefined,
+      error: truncateSpecError(validated.error),
+      rawSpecText: serializeRawSpec(rawSpec),
+    };
+  }
+
+  return { spec: validated.spec, error: null, rawSpecText: null };
+}
+
+async function copyToClipboard(value: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      // fall through to the execCommand fallback below
+    }
+  }
+  if (typeof document === "undefined") return false;
+  const textarea = document.createElement("textarea");
+  textarea.value = value;
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  try {
+    textarea.select();
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textarea);
+  }
 }
 
 /**
@@ -80,8 +235,10 @@ export interface AuthEntryReview {
 
 export interface ContractInteractionBuilderProps {
   className?: string;
-  spec?: ContractSpec;
-  contractSpec?: ContractSpec;
+  /** Contract specification object or raw JSON string. */
+  spec?: ContractSpec | string;
+  /** Alias for {@link ContractInteractionBuilderProps.spec}. */
+  contractSpec?: ContractSpec | string;
   onInvoke?: (contractId: string, method: string, args: unknown[]) => void;
   onParamsReady?: (params: {
     contractId: string;
@@ -90,6 +247,10 @@ export interface ContractInteractionBuilderProps {
     xdr: string;
     authEntries: AuthEntryReview[];
   }) => void;
+  /** Set by the parent while a previously-generated call is still being
+   *  submitted asynchronously (e.g. signing/sending). Keeps the submit
+   *  button disabled until the parent clears it. */
+  isSubmitting?: boolean;
 }
 
 /** The `address`-typed arguments of a method, in declaration order, each
@@ -365,14 +526,25 @@ function renderArgInput(
   );
 }
 
+/**
+ * Interactive builder for Soroban smart-contract invocations. Accepts a
+ * {@link ContractSpec} object or raw JSON string via `spec` / `contractSpec`
+ * and displays an actionable error banner whenever spec parsing fails (#1036).
+ */
 export function ContractInteractionBuilder({
   className,
   spec: externalSpecProp,
   contractSpec,
   onInvoke,
   onParamsReady,
+  isSubmitting: isSubmittingProp = false,
 }: ContractInteractionBuilderProps) {
-  const externalSpec = externalSpecProp ?? contractSpec;
+  const rawSpec = externalSpecProp !== undefined ? externalSpecProp : contractSpec;
+  const {
+    spec: externalSpec,
+    error: specError,
+    rawSpecText,
+  } = useMemo(() => parseContractSpec(rawSpec), [rawSpec]);
   const titleId = useId();
   const [contractId, setContractId] = useState(
     externalSpec?.contractId ?? "",
@@ -380,17 +552,25 @@ export function ContractInteractionBuilder({
   const [contractError, setContractError] = useState<string | null>(null);
   const [selectedMethod, setSelectedMethod] = useState<string>("");
   const [argValues, setArgValues] = useState<Record<string, string>>({});
+  const [specCopied, setSpecCopied] = useState(false);
   /** argName -> whether the user has marked that address argument as
    *  requiring its own authorization entry. Defaults to true whenever a new
    *  address-typed argument appears, since a multi-auth method's whole point
    *  is that more than one party needs to sign. */
   const [authRequired, setAuthRequired] = useState<Record<string, boolean>>({});
 
+  const [prevRawSpec, setPrevRawSpec] = useState(rawSpec);
+  if (prevRawSpec !== rawSpec) {
+    setPrevRawSpec(rawSpec);
+    setSpecCopied(false);
+  }
+
   const [prevExternalSpec, setPrevExternalSpec] = useState(externalSpec);
   if (prevExternalSpec !== externalSpec) {
     setPrevExternalSpec(externalSpec);
     if (externalSpec) {
       setContractId(externalSpec.contractId);
+      setContractError(null);
     }
   }
 
@@ -462,22 +642,32 @@ export function ContractInteractionBuilder({
 
   const handleCopyXdr = useCallback(async () => {
     if (!xdrPreview) return;
-    try {
-      await navigator.clipboard.writeText(xdrPreview);
-    } catch {
-      const textarea = document.createElement("textarea");
-      textarea.value = xdrPreview;
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      document.body.removeChild(textarea);
-    }
+    await copyToClipboard(xdrPreview);
   }, [xdrPreview]);
 
+  const handleCopySpec = useCallback(async () => {
+    if (rawSpecText === null) return;
+    const copied = await copyToClipboard(rawSpecText);
+    if (copied) setSpecCopied(true);
+  }, [rawSpecText]);
+
+  /** Guards against firing the same call twice (e.g. a fast double-click)
+   *  before a parent-driven async submission settles. Cleared whenever the
+   *  user picks a different contract/method, since that's a new attempt. */
+  const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [prevSubmitKey, setPrevSubmitKey] = useState(
+    `${contractId}:${selectedMethod}`,
+  );
+  const submitKey = `${contractId}:${selectedMethod}`;
+  if (prevSubmitKey !== submitKey) {
+    setPrevSubmitKey(submitKey);
+    setHasSubmitted(false);
+  }
+  const isSubmitting = hasSubmitted || isSubmittingProp;
+
   const handleGenerateParams = useCallback(() => {
-    if (!contractId || !selectedMethod) return;
+    if (!contractId || !selectedMethod || isSubmitting) return;
+    setHasSubmitted(true);
     const args = activeMethod
       ? activeMethod.args.map((arg: ContractMethodArg) => argValues[arg.name] ?? "")
       : Object.values(argValues);
@@ -498,6 +688,7 @@ export function ContractInteractionBuilder({
     authEntries,
     onParamsReady,
     onInvoke,
+    isSubmitting,
   ]);
 
   const allArgsFilled = activeMethod
@@ -523,7 +714,59 @@ export function ContractInteractionBuilder({
       </div>
 
       <div className="p-5 space-y-5">
-        <div className="flex flex-col gap-1.5">
+        {specError ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-error-dim-strong bg-error-dim p-4 flex flex-col gap-3"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-7 h-7 rounded-full bg-surface flex items-center justify-center shrink-0 mt-0.5">
+                <HugeiconsIcon
+                  icon={CircleXIcon}
+                  size={15}
+                  color="currentColor"
+                  strokeWidth={1.5}
+                  className="text-red"
+                />
+              </div>
+              <div className="flex flex-col gap-1 min-w-0">
+                <p className="text-[13px] font-semibold text-red">
+                  Unable to load contract specification
+                </p>
+                <p className="text-[12px] text-ink-2">
+                  The provided contract spec could not be loaded. Check that it
+                  is valid JSON and includes the required &ldquo;contractId&rdquo;
+                  and &ldquo;methods&rdquo; fields.
+                </p>
+                <p
+                  data-testid="spec-parse-error"
+                  className="text-[11px] font-mono text-red break-all mt-1"
+                >
+                  {specError}
+                </p>
+              </div>
+            </div>
+            {rawSpecText !== null && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopySpec()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-surface-2 transition-colors"
+                >
+                  <HugeiconsIcon
+                    icon={Copy01Icon}
+                    size={12}
+                    color="currentColor"
+                    strokeWidth={1.5}
+                  />
+                  {specCopied ? "Copied spec" : "Copy spec"}
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-col gap-1.5">
           <label
             htmlFor="contract-id-input"
             className="text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-4"
@@ -679,17 +922,30 @@ export function ContractInteractionBuilder({
           <button
             type="button"
             disabled={
-              !contractId || !selectedMethod || (!!activeMethod && !allArgsFilled)
+              !contractId ||
+              !selectedMethod ||
+              (!!activeMethod && !allArgsFilled) ||
+              isSubmitting
             }
+            aria-busy={isSubmitting}
             onClick={handleGenerateParams}
             className={cn(
               "w-full h-9 rounded-lg text-[13px] font-medium transition-colors",
               "bg-brand text-white hover:bg-brand-hover",
               "disabled:opacity-40 disabled:cursor-not-allowed",
+              "flex items-center justify-center gap-2",
             )}
           >
-            Generate Contract Call
+            {isSubmitting && (
+              <span
+                aria-hidden="true"
+                className="h-3.5 w-3.5 rounded-full border-2 border-white/40 border-t-white animate-spin"
+              />
+            )}
+            {isSubmitting ? "Submitting..." : "Generate Contract Call"}
           </button>
+        )}
+          </>
         )}
       </div>
     </div>

@@ -23,12 +23,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { useSorokit } from "@/context/useSorokit";
 import { useIsVisible } from "@/hooks/useIsVisible";
 import type { Nft, NftCollection } from "@/lib/client";
-import {
-  IPFS_GATEWAY_COUNT,
-  IPFS_REQUEST_TIMEOUT_MS,
-  ipfsContentPath,
-  resolveIpfsUrl,
-} from "@/lib/ipfs";
+import { IPFS_REQUEST_TIMEOUT_MS, resolveIpfsUrl, resolveIpfsUrls } from "@/lib/ipfs";
 import { cn, validateStellarAddress } from "@/lib/utils";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -83,7 +78,8 @@ function NftImage({
   fallback: React.ReactNode;
 }) {
   const source = image?.trim() ?? "";
-  const isIpfs = ipfsContentPath(source) !== null;
+  // One candidate for a plain URL, several for an ipfs:// or gateway URL.
+  const candidateCount = resolveIpfsUrls(source).length;
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   const [trackedSource, setTrackedSource] = useState(source);
@@ -98,15 +94,15 @@ function NftImage({
   // `loading="lazy"` defers off-screen images, so the stall timer only runs
   // while the image is actually in view (and therefore actually loading).
   const [imgRef, inView] = useIsVisible<HTMLImageElement>();
-  const src = isIpfs ? resolveIpfsUrl(source, attempt) : source;
+  const src = resolveIpfsUrl(source, attempt);
 
   const handleFailure = useCallback(() => {
-    if (isIpfs && attempt + 1 < IPFS_GATEWAY_COUNT) {
+    if (attempt + 1 < candidateCount) {
       setAttempt((current) => current + 1);
       return;
     }
     setFailed(true);
-  }, [isIpfs, attempt]);
+  }, [candidateCount, attempt]);
 
   // An unresponsive gateway can hold a request open indefinitely without ever
   // firing `error`. Give each gateway IPFS_REQUEST_TIMEOUT_MS; swapping `src`
@@ -117,17 +113,40 @@ function NftImage({
     return () => window.clearTimeout(timer);
   }, [source, failed, inView, loadedSrc, src, handleFailure]);
 
+  // Unload the image while the card/grid is hidden or off-screen so browsers
+  // can release the decoded bitmap (issue #1216). It reloads when it becomes
+  // visible again. Guarded render-phase update, same pattern as trackedSource.
+  const [trackedVisible, setTrackedVisible] = useState(inView);
+  if (trackedVisible !== inView) {
+    setTrackedVisible(inView);
+    if (!inView) setLoadedSrc(null);
+  }
+
+  // Manage the `src` attribute imperatively so unmounting (or hiding) drops
+  // the image reference and frees its memory. Re-setting it in the effect
+  // setup also survives React StrictMode's setup/cleanup/setup replay.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img) return;
+    if (inView && !failed && source) img.setAttribute("src", src);
+    return () => {
+      img.removeAttribute("src");
+      img.removeAttribute("srcset");
+    };
+  }, [inView, failed, source, src, imgRef]);
+
   if (!source || failed) return <>{fallback}</>;
 
   return (
     <img
       ref={imgRef}
-      src={src}
+      src={inView ? src : undefined}
       alt={alt}
       loading="lazy"
       onLoad={() => setLoadedSrc(src)}
       onError={handleFailure}
       className={className}
+      data-loaded={inView && loadedSrc === src ? "true" : undefined}
     />
   );
 }
@@ -159,7 +178,7 @@ function NftMedia({
   fallback: React.ReactNode;
 }) {
   const { kind, url } = detectMediaKind(metadata);
-  const src = url && ipfsContentPath(url) !== null ? resolveIpfsUrl(url, 0) : url;
+  const src = url ? resolveIpfsUrl(url) : url;
 
   if (kind === "video" && src) {
     return (

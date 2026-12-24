@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Transaction } from "@/lib/client";
 import { getClient } from "@/lib/client";
+import { createMockTransactions } from "@/test/factories";
 
 import { TransactionHistoryTable } from "./TransactionHistoryTable";
 
@@ -19,8 +20,9 @@ vi.mock("@/context/useSorokit", () => ({
 
 const TOTAL_TRANSACTIONS = 150;
 
-const { stressTransactions } = vi.hoisted(() => ({
-  stressTransactions: Array.from({ length: 150 }, (_, i) => ({
+const stressTransactions: Transaction[] = createMockTransactions(
+  TOTAL_TRANSACTIONS,
+  (i) => ({
     hash: `stress${i.toString().padStart(58, "0")}`,
     ledger: 2000000 + i,
     createdAt: new Date(2026, 0, (i % 28) + 1, 10, i % 60, 0).toISOString(),
@@ -28,23 +30,11 @@ const { stressTransactions } = vi.hoisted(() => ({
     operationCount: (i % 6) + 1,
     feePaid: String(100 + i * 15),
     memo: i % 4 === 0 ? `Stress test memo ${i}` : undefined,
-  })) as Transaction[],
-}));
+  }),
+);
 
 vi.mock("@/lib/client", () => ({
-  getClient: vi.fn(() => ({
-    transaction: {
-      getHistory: vi.fn().mockImplementation((_addr: string, page = 1, limit = 20) => {
-        const start = (page - 1) * limit;
-        const end = start + limit;
-        return Promise.resolve({
-          data: stressTransactions.slice(start, end),
-          error: null,
-          total: TOTAL_TRANSACTIONS,
-        });
-      }),
-    },
-  })),
+  getClient: vi.fn(),
 }));
 
 // Mock URL and blob operations

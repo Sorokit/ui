@@ -5,7 +5,7 @@ import {
   Time02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -61,19 +61,34 @@ export function RecentTransactionsWidget({
   const [internalTxs, setInternalTxs] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
 
+  // One request per (address, limit) while mounted. React 18 StrictMode runs
+  // effects twice in development, and provider re-renders hand us a new
+  // `sorokit` object — both used to fire duplicate getHistory() calls. The
+  // in-flight promise is reused and stale responses are ignored (issue #1217).
+  const historyRequestRef = useRef<{
+    key: string;
+    promise: Promise<Awaited<ReturnType<SorokitClient["transaction"]["getHistory"]>>>;
+  } | null>(null);
+
   useEffect(() => {
+    let active = true;
     if (propTransactions !== undefined) {
       queueMicrotask(() => {
-        setInternalTxs(propTransactions.slice(0, limit));
+        if (active) setInternalTxs(propTransactions.slice(0, limit));
       });
-      return;
+      return () => {
+        active = false;
+      };
     }
 
     if (!isConnected || !address) {
+      historyRequestRef.current = null;
       queueMicrotask(() => {
-        setInternalTxs([]);
+        if (active) setInternalTxs([]);
       });
-      return;
+      return () => {
+        active = false;
+      };
     }
 
     let client: SorokitClient;
@@ -84,13 +99,20 @@ export function RecentTransactionsWidget({
     }
     if (!client?.transaction?.getHistory) return;
 
-    let active = true;
+    const key = `${address}:${limit}`;
+    if (historyRequestRef.current?.key !== key) {
+      historyRequestRef.current = {
+        key,
+        promise: client.transaction.getHistory(address, 1, limit),
+      };
+    }
+    const request = historyRequestRef.current;
+
     queueMicrotask(() => {
       if (active) setLoading(true);
     });
 
-    client.transaction
-      .getHistory(address, 1, limit)
+    request.promise
       .then((res) => {
         if (!active) return;
         setInternalTxs(res.data ?? []);
@@ -106,7 +128,10 @@ export function RecentTransactionsWidget({
     return () => {
       active = false;
     };
-  }, [propTransactions, isConnected, address, sorokit, limit]);
+    // `sorokit` is intentionally not a dependency: the provider returns a new
+    // context object on unrelated updates, which would refetch every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [propTransactions, isConnected, address, limit]);
 
   const txs = propTransactions !== undefined ? propTransactions.slice(0, limit) : internalTxs;
 

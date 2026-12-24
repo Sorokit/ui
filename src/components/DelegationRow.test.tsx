@@ -322,6 +322,105 @@ describe("DelegationRow — redelegate & keyboard navigation", () => {
   });
 });
 
+// ─── Validator ID validation ──────────────────────────────────────────────────
+
+describe("DelegationRow — validator ID validation", () => {
+  it("rejects a non-integer validator ID before submit and shows an inline error", async () => {
+    const { onAdjust } = renderRow({
+      delegation: { ...DELEGATION, validatorId: "123.5" },
+      validator: { ...VALIDATOR, id: "123.5" },
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /delegate more to alpha staking/i }),
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /validator id must be a whole number/i,
+    );
+
+    fireEvent.change(screen.getByRole("spinbutton"), {
+      target: { value: "100" },
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox")).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("checkbox"));
+
+    const submit = screen.getByRole("button", {
+      name: /confirm delegation/i,
+    });
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(onAdjust).not.toHaveBeenCalled();
+  });
+
+  it("accepts an integer validator ID and submits it unchanged", async () => {
+    const { onAdjust } = renderRow({
+      delegation: { ...DELEGATION, validatorId: "123" },
+      validator: { ...VALIDATOR, id: "123" },
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /delegate more to alpha staking/i }),
+    );
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("spinbutton"), {
+      target: { value: "100" },
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox")).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("checkbox"));
+
+    const submit = screen.getByRole("button", {
+      name: /confirm delegation/i,
+    });
+    expect(submit).not.toBeDisabled();
+    await act(async () => {
+      fireEvent.click(submit);
+    });
+    expect(onAdjust).toHaveBeenCalledWith("123", "delegate", "100");
+  });
+
+  it("rejects a non-integer redelegation target validator ID", async () => {
+    const { onAdjust } = renderRow({
+      validators: [
+        {
+          ...MOCK_VALIDATORS[1],
+          id: "42.5",
+          name: "Decimal Validator",
+        },
+      ],
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /redelegate from alpha staking/i }),
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /validator id must be a whole number/i,
+    );
+
+    fireEvent.change(screen.getByRole("spinbutton"), {
+      target: { value: "50" },
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox")).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("checkbox"));
+
+    const submit = screen.getByRole("button", {
+      name: /confirm redelegation/i,
+    });
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(onAdjust).not.toHaveBeenCalled();
+  });
+});
+
 // ─── Submitting state ─────────────────────────────────────────────────────────
 
 describe("DelegationRow — submitting state", () => {

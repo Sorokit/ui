@@ -30,6 +30,12 @@ const NAVIGATION_CASES = [
     content: "Portfolio Analytics",
   },
   {
+    id: "staking",
+    label: "Staking",
+    path: "/staking",
+    content: "Staking Dashboard",
+  },
+  {
     id: "farming",
     label: "Yield Farming",
     path: "/farming",

@@ -4,11 +4,15 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Transaction } from "@/lib/client";
+import {
+  createMockTransaction,
+  createMockTransactions,
+} from "@/test/factories";
 
 import { RecentTransactionsWidget } from "./RecentTransactionsWidget";
 
 const mockTxs: Transaction[] = [
-  {
+  createMockTransaction({
     hash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     ledger: 100,
     createdAt: "2026-07-26T10:30:00Z",
@@ -16,8 +20,8 @@ const mockTxs: Transaction[] = [
     operationCount: 1,
     feePaid: "100",
     type: "Payment",
-  },
-  {
+  }),
+  createMockTransaction({
     hash: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
     ledger: 99,
     createdAt: "2026-07-25T15:45:00Z",
@@ -25,7 +29,7 @@ const mockTxs: Transaction[] = [
     operationCount: 2,
     feePaid: "200",
     type: "InvokeHostFunction",
-  },
+  }),
 ];
 
 describe("RecentTransactionsWidget (Issue #1143)", () => {
@@ -46,13 +50,10 @@ describe("RecentTransactionsWidget (Issue #1143)", () => {
   });
 
   it("limits the number of displayed transactions to 5 by default", () => {
-    const manyTxs: Transaction[] = Array.from({ length: 10 }, (_, i) => ({
+    const manyTxs: Transaction[] = createMockTransactions(10, (i) => ({
       hash: `tx-hash-${i}`,
       ledger: 100 - i,
       createdAt: "2026-07-26T10:00:00Z",
-      successful: true,
-      operationCount: 1,
-      feePaid: "100",
       type: `Payment ${i}`,
     }));
 

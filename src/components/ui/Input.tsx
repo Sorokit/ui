@@ -131,9 +131,14 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         {label && (
           <label
             htmlFor={inputId}
-            className="text-[12px] font-medium text-ink-2"
+            className="text-[11px] sm:text-[12px] font-medium text-ink-2"
           >
             {label}
+            {props.required && (
+              <span aria-hidden="true" className="ml-0.5 text-red">
+                *
+              </span>
+            )}
           </label>
         )}
         {multiline ? (

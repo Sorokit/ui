@@ -120,6 +120,8 @@ export interface AssetBadgeProps {
   size?: "sm" | "md" | "lg";
   /** Network variant styling (e.g. "mainnet" | "testnet"). */
   network?: "mainnet" | "testnet" | (string & {});
+  /** Optional URL for the asset icon image. Falls back to a letter badge if loading fails. */
+  iconUrl?: string;
   /** Makes the badge an interactive button — e.g. for asset selection. */
   onClick?: () => void;
   /** Custom color map merged with default ASSET_COLORS */
@@ -134,6 +136,7 @@ export function AssetBadge({
   showIssuerSuffix = false,
   size = "md",
   network,
+  iconUrl,
   onClick,
   colorMap,
   className,
@@ -141,6 +144,15 @@ export function AssetBadge({
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const rawIconUrl = iconUrl ?? balance.iconUrl;
+  const resolvedIconUrl = rawIconUrl?.trim() || undefined;
+  const [imgError, setImgError] = useState(false);
+  const [prevIconUrl, setPrevIconUrl] = useState(resolvedIconUrl);
+  if (prevIconUrl !== resolvedIconUrl) {
+    setPrevIconUrl(resolvedIconUrl);
+    setImgError(false);
+  }
 
   useEffect(() => {
     return () => {
@@ -230,20 +242,36 @@ export function AssetBadge({
     }
   }
 
+  const showImage = Boolean(resolvedIconUrl) && !imgError;
+  const fallbackLetter = (code.trim().charAt(0) || "?").toUpperCase();
+  const displayBadgeText =
+    imgError || (rawIconUrl !== undefined && !resolvedIconUrl)
+      ? fallbackLetter
+      : iconLabel;
+
   const content = (
     <>
-      <div
-        className={cn(
-          "rounded-full flex items-center justify-center font-bold shrink-0",
-          iconSize,
-          // Four characters need to shrink to stay inside the circle.
-          size === "lg" && iconLabel.length > 2 && "text-[11px] tracking-tight",
-          bg,
-          text,
-        )}
-      >
-        {iconLabel}
-      </div>
+      {showImage ? (
+        <img
+          src={resolvedIconUrl}
+          alt={`${code} icon`}
+          onError={() => setImgError(true)}
+          className={cn("rounded-full object-cover shrink-0", iconSize)}
+        />
+      ) : (
+        <div
+          className={cn(
+            "rounded-full flex items-center justify-center font-bold shrink-0",
+            iconSize,
+            // Four characters need to shrink to stay inside the circle.
+            size === "lg" && displayBadgeText.length > 2 && "text-[11px] tracking-tight",
+            bg,
+            text,
+          )}
+        >
+          {displayBadgeText}
+        </div>
+      )}
       <div className="flex flex-col gap-0.5 min-w-0">
         <span
           title={code}

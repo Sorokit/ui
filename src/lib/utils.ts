@@ -33,6 +33,18 @@ export function truncateAddressResponsive(
   return truncateAddress(address, options?.start ?? 6, options?.end ?? 4);
 }
 
+/** Format a balance for display with exactly two decimal places. */
+export function formatBalance(balance: string | number | null | undefined): string {
+  if (balance === null || balance === undefined || balance === "") return "0.00";
+  const n = typeof balance === "number" ? balance : Number(balance);
+  if (!Number.isFinite(n) || Object.is(n, -0)) return "0.00";
+  if (Math.abs(n) < 0.005) return "0.00";
+  return n.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
 export function safeFormat(balance: string): string {
   const n = parseFloat(balance);
   if (!balance || isNaN(n)) return "0.00";

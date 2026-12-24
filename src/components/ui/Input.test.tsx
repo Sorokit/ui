@@ -57,6 +57,21 @@ describe("Input", () => {
     expect(label.getAttribute("for")).toBe("custom-email-id");
   });
 
+  it("shows a required-field indicator next to the label when required is true (#1282)", () => {
+    render(<Input label="Email" required />);
+    const label = screen.getByText((_, element) => element?.tagName === "LABEL");
+
+    expect(label.textContent).toBe("Email*");
+    expect(screen.getByRole("textbox")).toBeRequired();
+  });
+
+  it("does not show a required-field indicator when required is not set (#1282)", () => {
+    render(<Input label="Email" />);
+    const label = screen.getByText((_, element) => element?.tagName === "LABEL");
+
+    expect(label.textContent).toBe("Email");
+  });
+
   it("renders error message and applies opacity-100 to the error block", () => {
     render(<Input placeholder="Test Input" error="This field is required" />);
     const errorText = screen.getByText("This field is required");
