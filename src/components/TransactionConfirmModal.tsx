@@ -134,6 +134,22 @@ function isHighValueAmount(
   return BigInt(value) >= BigInt(boundary);
 }
 
+/**
+ * Rough confirmation time from how far the fee sits above the base fee.
+ * Ledgers close about every 5 seconds; a surge fee means a busier network.
+ */
+function estimateDeliveryTime(fee: TransactionFeeBreakdown): string {
+  const base = Number(fee.baseFeeStroops);
+  const total = Number(fee.totalStroops);
+  if (!Number.isFinite(base) || !Number.isFinite(total) || base <= 0) {
+    return "10-30 seconds";
+  }
+  const ratio = total / base;
+  if (ratio <= 1) return "5-10 seconds";
+  if (ratio <= 5) return "10-30 seconds";
+  return "30-60 seconds";
+}
+
 function signingFailureMessage(error: unknown): string {
   if (error instanceof Error && error.message.trim()) return friendlyError(error.message);
   if (typeof error === "string" && error.trim()) return friendlyError(error);
@@ -283,6 +299,11 @@ export function TransactionConfirmModal({
                         title={transaction.sourceAccount}
                       >
                         {truncateAddress(transaction.sourceAccount, 8, 6)}
+                      </span>
+                    </DetailRow>
+                    <DetailRow label="Estimated time">
+                      <span className="text-ink" data-testid="estimated-delivery-time">
+                        {estimateDeliveryTime(transaction.fee)}
                       </span>
                     </DetailRow>
                     <DetailRow label={t("tx.sequenceNumber")}>
