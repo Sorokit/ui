@@ -278,6 +278,7 @@ export function createMockClient(
   const connectedAddress = MOCK_ADDRESS;
   const batchProgressState = new Map<string, number>();
   const submittedTxs: Transaction[] = [];
+  let allowancesState: AllowanceEntry[] = [...MOCK_ALLOWANCES];
 
   if (networkName && !(networkName in NETWORKS)) {
     const validNetworks = Object.keys(NETWORKS).join(", ");
@@ -641,7 +642,7 @@ export function createMockClient(
     },
     allowance: {
       getAllowances: async (_address: string) => ({
-        data: MOCK_ALLOWANCES,
+        data: allowancesState,
         error: null,
       }),
       approveAllowance: async (_params: {
@@ -658,19 +659,25 @@ export function createMockClient(
         error: null,
         status: "success" as const,
       }),
-      revokeAllowance: async (_params: {
+      revokeAllowance: async (params: {
         sourceAccount: string;
         asset: string;
         spender: string;
-      }) => ({
-        data: {
-          hash: deterministicMock.generateTransactionHash(),
-          ledger: 12345,
-          successful: true,
-        },
-        error: null,
-        status: "success" as const,
-      }),
+      }) => {
+        allowancesState = allowancesState.filter(
+          (entry) =>
+            !(entry.asset === params.asset && entry.spender === params.spender),
+        );
+        return {
+          data: {
+            hash: deterministicMock.generateTransactionHash(),
+            ledger: 12345,
+            successful: true,
+          },
+          error: null,
+          status: "success" as const,
+        };
+      },
       estimateAllowanceFee: async (_params: {
         asset: string;
         spender: string;

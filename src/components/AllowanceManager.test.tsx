@@ -325,6 +325,45 @@ describe("AllowanceManager", () => {
     });
   });
 
+  it("removes the revoked allowance from the list without a manual refresh", async () => {
+    const getAllowances = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [MOCK_ALLOWANCE], error: null })
+      .mockResolvedValue({ data: [], error: null });
+    vi.mocked(getClient).mockReturnValue({
+      allowance: {
+        getAllowances,
+        approveAllowance: vi.fn(),
+        revokeAllowance: vi.fn().mockResolvedValue({
+          data: { hash: "hash1234567890", ledger: 12345, successful: true },
+          error: null,
+          status: "success",
+        }),
+        estimateAllowanceFee: vi.fn(),
+      },
+    } as unknown as SorokitClient);
+
+    render(<AllowanceManager />);
+    act(() => { vi.advanceTimersByTime(0); });
+
+    fireEvent.click(await screen.findByText(/USDC/));
+    fireEvent.click(await screen.findByTestId("revoke-allowance-0"));
+    fireEvent.click(screen.getByTestId("confirm-revoke"));
+
+    await waitFor(() => {
+      expect(vi.mocked(getClient().allowance.revokeAllowance)).toHaveBeenCalledWith({
+        sourceAccount: ADDRESS,
+        asset: "USDC",
+        spender: MOCK_ALLOWANCE.spender,
+      });
+      expect(getAllowances).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(screen.queryByText(/DeFi Protocol/)).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("No allowances found")).toBeInTheDocument();
+  });
+
   it("refreshes on retry", async () => {
     mockGetAllowances([]);
     render(<AllowanceManager />);
