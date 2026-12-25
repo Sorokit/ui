@@ -35,7 +35,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build --config vite.lib.config.ts",
-    "build:app": "vite build",
+    "build:app": "vite build --config vite.app.config.ts",
+    "preview:app": "vite preview --config vite.app.config.ts --host 127.0.0.1 --port 4173 --strictPort",
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "playwright test",
