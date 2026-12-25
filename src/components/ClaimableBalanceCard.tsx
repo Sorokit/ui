@@ -118,6 +118,7 @@ export function BalanceRow({
     // is blocked - swallow it so it is never an unhandled rejection.
     void Promise.resolve(navigator.clipboard?.writeText(cb.id)).catch(() => {});
     setCopiedId(true);
+    toast?.success("Balance ID copied", { duration: 2000 });
     setTimeout(() => setCopiedId(false), 1600);
   }
 

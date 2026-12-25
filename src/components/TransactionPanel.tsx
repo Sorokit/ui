@@ -182,6 +182,8 @@ export interface TransactionPanelProps {
   defaultAmount?: string;
   defaultMemo?: string;
   previewMode?: boolean;
+  /** Ask the user to re-check the recipient address before submitting. */
+  confirmRecipient?: boolean;
   decimals?: number;
   onSuccess?: (result: TxResult) => void;
   onError?: (error: string) => void;
@@ -200,6 +202,7 @@ export function TransactionPanel({
   defaultAmount = "",
   defaultMemo = "",
   previewMode = true,
+  confirmRecipient = true,
   decimals = 7,
   onSuccess,
   onError,
@@ -251,6 +254,8 @@ export function TransactionPanel({
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<TransactionPreviewData | null>(null);
   const [isBuildingPreview, setIsBuildingPreview] = useState(false);
+  const [confirmingRecipient, setConfirmingRecipient] = useState(false);
+  const [showSimulation, setShowSimulation] = useState(false);
   const [estimatedFeeXlm, setEstimatedFeeXlm] = useState(0);
 
   // Template state
@@ -483,6 +488,26 @@ export function TransactionPanel({
     isAmountValid &&
     hasSufficientBalance &&
     remainingXlmAfterTx < lowBalanceThreshold;
+
+  // Share of the spendable balance, floored so the result never overshoots it.
+  const presetBase = isSendingXlm
+    ? Math.max(spendableXlm, 0)
+    : selectedAssetBalance
+      ? parseFloat(selectedAssetBalance.balance)
+      : 0;
+  function applyPreset(fraction: number) {
+    const scale = 10 ** decimals;
+    const value = Math.floor(presetBase * fraction * scale + 1e-9) / scale;
+    setAmount(value.toFixed(decimals).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "") || "0");
+    setAmountDirty(true);
+  }
+
+  // Before/after balances for the form as filled in right now.
+  const simulatedAssetAfter =
+    (selectedAssetBalance ? parseFloat(selectedAssetBalance.balance) : 0) -
+    (isNaN(parsedAmount) ? 0 : parsedAmount) -
+    (isSendingXlm ? estimatedFeeXlm : 0);
+  const simulatedXlmAfter = xlmBalanceNumber - estimatedFeeXlm;
 
   const canSubmit =
     isConnected &&
@@ -1007,6 +1032,14 @@ export function TransactionPanel({
     e.preventDefault();
     if (state === "loading" || !address || !canSubmit || isSubmittingRef.current)
       return;
+    if (confirmRecipient) {
+      setConfirmingRecipient(true);
+      return;
+    }
+    continueSubmit();
+  }
+
+  function continueSubmit() {
     if (scheduledTime) {
       handleScheduleTransaction();
       return;
@@ -1896,6 +1929,47 @@ export function TransactionPanel({
         </div>
       </div>
 
+      {confirmingRecipient && (
+        <div
+          className="px-5 py-4 border-t border-line flex flex-col gap-3"
+          role="alertdialog"
+          aria-label="Confirm recipient"
+          data-testid="confirm-recipient"
+        >
+          <p className="text-[12px] font-medium text-ink-2">
+            Is this the right recipient?
+          </p>
+          <p
+            className="font-mono text-[13px] font-semibold text-ink break-all"
+            data-testid="confirm-recipient-address"
+          >
+            {dest.trim()}
+          </p>
+          <div className="flex gap-2 justify-end">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setConfirmingRecipient(false)}
+              data-testid="confirm-recipient-edit"
+            >
+              Go back and edit
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setConfirmingRecipient(false);
+                if (canSubmit) continueSubmit();
+              }}
+              data-testid="confirm-recipient-yes"
+            >
+              Yes, continue
+            </Button>
+          </div>
+        </div>
+      )}
+
       <div className="px-5 py-4 border-t border-line flex items-center gap-3">
         {mode === "multi" ? (
           <div className="flex flex-wrap items-center gap-3 w-full">
@@ -1977,7 +2051,7 @@ export function TransactionPanel({
             form={formId}
             size="md"
             loading={state === "loading" || isBuildingPreview}
-            disabled={!canSubmit}
+            disabled={!canSubmit || confirmingRecipient}
             data-testid="submit-transaction"
           >
             {state === "loading"

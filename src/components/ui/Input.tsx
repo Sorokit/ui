@@ -244,7 +244,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
           <p
             id={`${inputId}-error`}
             className={cn(
-              "absolute inset-x-0 top-0 text-[11px] text-red transition-opacity duration-150",
+              "absolute inset-x-0 top-0 text-[11px] text-error-fg transition-opacity duration-150",
               error ? "opacity-100" : "opacity-0 pointer-events-none",
             )}
           >
