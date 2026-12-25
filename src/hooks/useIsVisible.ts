@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+/** Default throttle interval (100ms -> max 10 updates/second). */
+export const DEFAULT_VISIBILITY_THROTTLE_MS = 100;
+
+/** Default root margin for predictive visibility before entering viewport. */
+export const DEFAULT_VISIBILITY_ROOT_MARGIN = "100px";
 
 export interface UseIsVisibleOptions {
   /**
@@ -9,8 +15,8 @@ export interface UseIsVisibleOptions {
    */
   threshold?: number | number[];
   /**
-   * IntersectionObserver rootMargin. Useful to start/stop work slightly
-   * before an element actually enters the viewport (e.g. `"200px"`).
+   * IntersectionObserver rootMargin. Defaults to `"100px"` for predictive
+   * visibility detection 100px before entering the viewport.
    */
   rootMargin?: string;
   /**
@@ -18,24 +24,20 @@ export interface UseIsVisibleOptions {
    * container when visibility should be measured against it instead.
    */
   root?: Element | Document | null;
+  /**
+   * Minimum interval in milliseconds between visibility state updates.
+   * Defaults to `100` (max 10 updates/second) to prevent layout thrashing
+   * during rapid scrolling.
+   */
+  throttleMs?: number;
 }
 
 /**
  * Tracks whether the element `ref` is attached to currently has a laid-out,
  * non-zero-area box — i.e. it isn't `display: none` (directly, or via a
  * `hidden` ancestor) and isn't scrolled fully out of any clipping
- * container. Backed by `IntersectionObserver`, so this is layout-driven,
- * not viewport-scroll-driven: an element under `hidden` reports `false`
- * immediately, with no scrolling involved.
- *
- * Built for `Dashboard`'s "mount once, keep alive" screens (see
- * `Dashboard.tsx`): a screen that isn't the active tab is still mounted
- * (its form state and subscriptions survive navigating away) but is
- * wrapped in an element with the `hidden` attribute. A component that
- * polls — `FeeEstimator`, `ContractEventFeed` — uses this to pause that
- * polling while its screen isn't the one showing, instead of either
- * polling forever in the background or requiring `Dashboard` to thread an
- * `isActive` prop through every screen and every component that polls.
+ * container. Backed by a memoized `IntersectionObserver` with a 100ms
+ * throttle and 100px predictive rootMargin by default.
  *
  * Returns `true` before the first observer callback fires (optimistic —
  * assume visible until proven otherwise) so a component doesn't skip its
@@ -47,38 +49,97 @@ export function useIsVisible<T extends Element>(
 ): [React.RefObject<T | null>, boolean] {
   const ref = useRef<T | null>(null);
   const [isVisible, setIsVisible] = useState(true);
-  const { threshold = 0, rootMargin, root } = options;
+  const {
+    threshold = 0,
+    rootMargin = DEFAULT_VISIBILITY_ROOT_MARGIN,
+    root,
+    throttleMs = DEFAULT_VISIBILITY_THROTTLE_MS,
+  } = options;
 
   // Thresholds are commonly passed as an inline array, which would be a new
   // identity on every render and needlessly tear down/recreate the observer.
-  // Key the effect on the serialized value instead.
+  // Key memoization on the serialized value instead.
   const thresholdKey = Array.isArray(threshold)
     ? threshold.join(",")
     : String(threshold);
 
+  const lastUpdateRef = useRef<number>(-Infinity);
+  const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingValueRef = useRef<boolean | null>(null);
+  const throttleMsRef = useRef(throttleMs);
+
+  useEffect(() => {
+    throttleMsRef.current = throttleMs;
+  }, [throttleMs]);
+
+  const handleEntries = useCallback<IntersectionObserverCallback>(([entry]) => {
+    if (!entry) return;
+    const nextVisible = entry.isIntersecting;
+    const interval = throttleMsRef.current;
+
+    if (interval <= 0) {
+      setIsVisible(nextVisible);
+      return;
+    }
+
+    const now = Date.now();
+    const elapsed = now - lastUpdateRef.current;
+
+    if (elapsed >= interval) {
+      if (pendingTimerRef.current !== null) {
+        clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      pendingValueRef.current = null;
+      lastUpdateRef.current = now;
+      setIsVisible(nextVisible);
+      return;
+    }
+
+    // Within throttle window: coalesce rapid updates and flush the latest
+    // value once the remaining interval elapses.
+    pendingValueRef.current = nextVisible;
+    if (pendingTimerRef.current === null) {
+      pendingTimerRef.current = setTimeout(() => {
+        pendingTimerRef.current = null;
+        if (pendingValueRef.current !== null) {
+          lastUpdateRef.current = Date.now();
+          const latest = pendingValueRef.current;
+          pendingValueRef.current = null;
+          setIsVisible(latest);
+        }
+      }, interval - elapsed);
+    }
+  }, []);
+
+  // Memoize observer configuration across re-renders so the observer is not
+  // torn down and recreated unless threshold values, rootMargin, or root change.
+  const observerOptions = useMemo<IntersectionObserverInit>(
+    () => ({
+      threshold,
+      rootMargin,
+      root,
+    }),
+    // `thresholdKey` stands in for `threshold` (which may be an array).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [thresholdKey, rootMargin, root],
+  );
+
   useEffect(() => {
     const node = ref.current;
-    if (!node) return;
+    if (!node || typeof IntersectionObserver === "undefined") return;
 
-    // No IntersectionObserver (very old browser, or a non-DOM test
-    // environment that doesn't polyfill it) — fail open rather than
-    // silently never polling.
-    if (typeof IntersectionObserver === "undefined") return;
-
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry) setIsVisible(entry.isIntersecting);
-      },
-      // Default threshold: 0 — any non-zero intersection counts as visible;
-      // this is a mount-gate, not a "is it prominently on screen" measurement.
-      { threshold, rootMargin, root },
-    );
+    const observer = new IntersectionObserver(handleEntries, observerOptions);
     observer.observe(node);
-    return () => observer.disconnect();
-    // `thresholdKey` stands in for `threshold` (which may be an array);
-    // numeric/string options are compared by value, `root` by identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thresholdKey, rootMargin, root]);
+    return () => {
+      observer.disconnect();
+      if (pendingTimerRef.current !== null) {
+        clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      pendingValueRef.current = null;
+    };
+  }, [handleEntries, observerOptions]);
 
   return [ref, isVisible];
 }
