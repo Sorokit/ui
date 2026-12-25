@@ -13,7 +13,7 @@ import {
   UserGroupIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useId } from "react";
+import { useId, useMemo } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -145,6 +145,11 @@ export function ValidatorCard({
   } = validator;
 
   const warningId = useId();
+  // Recalculate APY when the validator prop changes.
+  const apyLabel = useMemo(
+    () => formatPct(resolveValidatorApyPct(validator)),
+    [validator],
+  );
   const hasDelegation = delegation != null && parseFloat(delegation.amount) > 0;
   const uptime = computeUptimePct(validator);
   const warning = unavailableMessage(status);
@@ -251,7 +256,7 @@ export function ValidatorCard({
       <div className="grid grid-cols-3 gap-x-4 gap-y-3 px-4 pb-3 border-b border-line">
         <MetricCell
           label="APY"
-          value={formatPct(resolveValidatorApyPct(validator))}
+          value={apyLabel}
           valueClassName="text-green"
         />
         <MetricCell
