@@ -31,13 +31,19 @@ const MEMO_TRUNCATE_LENGTH = 20;
 
 import { type PaymentDraft, paymentDraft } from "@/lib/payment-draft";
 
-export type SortField = "createdAt" | "ledger" | "feePaid" | "operationCount";
+export type SortField =
+  | "createdAt"
+  | "ledger"
+  | "feePaid"
+  | "operationCount"
+  | "amount";
 export type SortDirection = "asc" | "desc";
 
 export type TransactionColumnKey =
   | "hash"
   | "ledger"
   | "date"
+  | "amount"
   | "fee"
   | "ops"
   | "memo"
@@ -52,6 +58,7 @@ export const DEFAULT_COLUMN_VISIBILITY: ColumnVisibility = {
   hash: true,
   ledger: true,
   date: true,
+  amount: true,
   fee: true,
   ops: true,
   memo: true,
@@ -65,6 +72,7 @@ const COLUMN_DEFINITIONS: ReadonlyArray<{
   { key: "hash", label: "Hash" },
   { key: "ledger", label: "Ledger" },
   { key: "date", label: "Date" },
+  { key: "amount", label: "Amount" },
   { key: "fee", label: "Fee" },
   { key: "ops", label: "Ops" },
   { key: "memo", label: "Memo" },
@@ -138,7 +146,6 @@ export function saveColumnVisibility(
   } catch {
     // Ignore storage quota or private-browsing errors
   }
-  onSendAgain?: (draft: PaymentDraft) => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -181,6 +188,37 @@ function matchesFilters(tx: Transaction, filters: TransactionFilters): boolean {
   return true;
 }
 
+/**
+ * Decimal places for known Stellar assets. XLM has 7; common stablecoins
+ * such as USDC use 6. Other assets default to the Stellar maximum of 7.
+ */
+const ASSET_DECIMALS: Record<string, number> = {
+  XLM: 7,
+  USDC: 6,
+  USDT: 6,
+  EURC: 6,
+};
+
+export function getAssetDecimals(asset?: string): number {
+  if (!asset) return 7;
+  const code = asset.split(":")[0].toUpperCase();
+  return ASSET_DECIMALS[code] ?? 7;
+}
+
+/**
+ * Parses a decimal amount string to a number, rounded to the asset's
+ * decimal places so mixed-asset rows compare numerically, not as text.
+ */
+export function parseAmountForSort(
+  amount: string | undefined,
+  asset?: string,
+): number {
+  if (!amount) return 0;
+  const value = Number(amount);
+  if (!Number.isFinite(value)) return 0;
+  return Number(value.toFixed(getAssetDecimals(asset)));
+}
+
 function compareValues(
   a: Transaction,
   b: Transaction,
@@ -191,6 +229,11 @@ function compareValues(
     return dir === "asc"
       ? a.createdAt.localeCompare(b.createdAt)
       : b.createdAt.localeCompare(a.createdAt);
+  }
+  if (field === "amount") {
+    const aNum = parseAmountForSort(a.amount, a.asset);
+    const bNum = parseAmountForSort(b.amount, b.asset);
+    return dir === "asc" ? aNum - bNum : bNum - aNum;
   }
   // `feePaid` is a numeric string: compared as text, "1000" sorts below "200".
   const aNum = Number(a[field]);
@@ -839,6 +882,16 @@ export function TransactionHistoryTable({
                         className="w-36"
                       />
                     )}
+                    {visibleColumns.amount && (
+                      <SortHeader
+                        label="Amount"
+                        field="amount"
+                        currentField={sortField}
+                        direction={sortDir}
+                        onChange={handleSort}
+                        className="w-32 text-right"
+                      />
+                    )}
                     {visibleColumns.fee && (
                       <SortHeader
                         label="Fee"
@@ -934,6 +987,18 @@ export function TransactionHistoryTable({
                             </span>
                           </td>
                         )}
+                        {visibleColumns.amount && (
+                          <td className="px-4 py-3 text-[13px] text-ink text-right font-mono">
+                            {tx.amount ? (
+                              <span>
+                                {tx.amount}
+                                {tx.asset ? ` ${tx.asset}` : ""}
+                              </span>
+                            ) : (
+                              <span aria-hidden="true">—</span>
+                            )}
+                          </td>
+                        )}
                         {visibleColumns.fee && (
                           <td className="px-4 py-3 text-[13px] text-ink text-right font-mono">
                             {tx.feePaid}
@@ -963,38 +1028,17 @@ export function TransactionHistoryTable({
                             >
                               {tx.successful ? "Success" : "Failed"}
                             </Badge>
+                            {draft && (
+                              <button
+                                type="button"
+                                className="ml-2 text-xs text-brand"
+                                onClick={() => onSendAgain?.(draft)}
+                              >
+                                Send Again
+                              </button>
+                            )}
                           </td>
                         )}
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-[13px] text-ink text-right font-mono">
-                          {tx.ledger}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="text-[13px] text-ink">{date}</span>
-                          <span className="block text-[10px] text-ink-3">
-                            {time}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-[13px] text-ink text-right font-mono">
-                          {tx.feePaid}
-                        </td>
-                        <td className="px-4 py-3 text-[13px] text-ink text-center">
-                          {tx.operationCount}
-                        </td>
-                        <td className="px-4 py-3">
-                          <Badge
-                            variant={tx.successful ? "success" : "error"}
-                            live
-                          >
-                            {tx.successful ? "Success" : "Failed"}
-                          </Badge>
-                          {draft && (
-                            <button type="button" className="ml-2 text-xs text-brand" onClick={() => onSendAgain?.(draft)}>
-                              Send Again
-                            </button>
-                          )}
-                        </td>
                       </tr>
                     );
                   })}
@@ -1070,6 +1114,12 @@ export function TransactionHistoryTable({
                       {visibleColumns.date && (
                         <span>
                           {date} {time}
+                        </span>
+                      )}
+                      {visibleColumns.amount && tx.amount && (
+                        <span>
+                          {tx.amount}
+                          {tx.asset ? ` ${tx.asset}` : ""}
                         </span>
                       )}
                       {visibleColumns.fee && <span>{tx.feePaid} stroops</span>}

@@ -351,7 +351,7 @@ describe("TransactionHistoryTable", () => {
         screen.getByRole("dialog", { name: "Customize columns" }),
       ).toBeInTheDocument();
 
-      for (const label of ["Hash", "Ledger", "Date", "Fee", "Ops", "Memo", "Status"]) {
+      for (const label of ["Hash", "Ledger", "Date", "Amount", "Fee", "Ops", "Memo", "Status"]) {
         const checkbox = screen.getByRole("checkbox", { name: label });
         expect(checkbox).toBeInTheDocument();
         expect(checkbox).toBeChecked();
@@ -426,8 +426,8 @@ describe("TransactionHistoryTable", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Customize columns" }));
 
-      // Hide 6 of 7 columns
-      for (const label of ["Ledger", "Date", "Fee", "Ops", "Memo", "Status"]) {
+      // Hide every column except Hash
+      for (const label of ["Ledger", "Date", "Amount", "Fee", "Ops", "Memo", "Status"]) {
         fireEvent.click(screen.getByRole("checkbox", { name: label }));
       }
 
@@ -439,7 +439,7 @@ describe("TransactionHistoryTable", () => {
       // Reset restores all columns
       fireEvent.click(screen.getByRole("button", { name: "Reset" }));
       expect(hashCheckbox).not.toBeDisabled();
-      for (const label of ["Hash", "Ledger", "Date", "Fee", "Ops", "Memo", "Status"]) {
+      for (const label of ["Hash", "Ledger", "Date", "Amount", "Fee", "Ops", "Memo", "Status"]) {
         expect(screen.getByRole("checkbox", { name: label })).toBeChecked();
       }
     });
@@ -457,6 +457,7 @@ describe("TransactionHistoryTable", () => {
           hash: false,
           ledger: false,
           date: false,
+          amount: false,
           fee: false,
           ops: false,
           memo: false,
@@ -582,5 +583,65 @@ describe("TransactionHistoryTable column sorting (#1302)", () => {
     expect(header("Status")).not.toHaveAttribute("aria-sort");
     fireEvent.click(header("Status"));
     expect(rowOrder()).toBe("BDAC");
+  });
+});
+
+describe("TransactionHistoryTable multi-asset amount sorting", () => {
+  // Amounts are decimal strings with different digit counts and assets, so
+  // text order ("10" before "2", "0.5" after "1") differs from numeric order.
+  const amountRows = [
+    { id: "A", amount: "0.5000000", asset: "XLM" },
+    { id: "B", amount: "1.000000", asset: "USDC" },
+    { id: "C", amount: "10.0000000", asset: "XLM" },
+    { id: "D", amount: "2.000000", asset: "USDC" },
+  ].map(({ id, ...rest }) => ({
+    ...rest,
+    hash: id.repeat(64),
+    ledger: 100,
+    createdAt: new Date(Date.UTC(2026, 0, 1, 12)).toISOString(),
+    successful: true,
+    operationCount: 1,
+    feePaid: "100",
+  }));
+
+  const amountHeader = () => screen.getByRole("columnheader", { name: "Amount" });
+
+  const amountRowOrder = () =>
+    within(screen.getByRole("table"))
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => row.querySelector("[data-txhash]")?.textContent?.[0])
+      .join("");
+
+  async function renderAmountTable() {
+    vi.mocked(getClient).mockReturnValue({
+      transaction: {
+        getHistory: vi
+          .fn()
+          .mockResolvedValue({ data: amountRows, error: null, total: 4 }),
+      },
+    } as unknown as ReturnType<typeof getClient>);
+    render(<TransactionHistoryTable />);
+    await screen.findByRole("table");
+  }
+
+  it("sorts 0.5 XLM below 1 USDC and orders amounts numerically", async () => {
+    await renderAmountTable();
+
+    // First click: descending. 10 XLM > 2 USDC > 1 USDC > 0.5 XLM.
+    fireEvent.click(amountHeader());
+    expect(amountHeader()).toHaveAttribute("aria-sort", "descending");
+    expect(amountRowOrder()).toBe("CDBA");
+
+    // Second click: ascending. 0.5 XLM comes before 1 USDC.
+    fireEvent.click(amountHeader());
+    expect(amountHeader()).toHaveAttribute("aria-sort", "ascending");
+    expect(amountRowOrder()).toBe("ABDC");
+  });
+
+  it("shows the amount and asset code in the amount cell", async () => {
+    await renderAmountTable();
+    expect(screen.getAllByText(/0\.5000000 XLM/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/1\.000000 USDC/).length).toBeGreaterThan(0);
   });
 });
