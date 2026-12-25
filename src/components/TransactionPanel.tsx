@@ -11,9 +11,17 @@ import { Input } from "@/components/ui/Input";
 import { useOptionalToast } from "@/context/ToastContext";
 import { useSorokit } from "@/context/useSorokit";
 import { useUndoHistory } from "@/hooks/useUndoHistory";
+import { useXlmUsdPrice } from "@/hooks/useXlmUsdPrice";
 import { logAuditEvent } from "@/lib/audit-log";
 import { type NetworkInfo, type TxResult } from "@/lib/client";
 import type { PaymentDraft } from "@/lib/payment-draft";
+import { addRecentRecipient, loadRecentRecipients } from "@/lib/recent-recipients";
+import {
+  clearTransactionDraft,
+  loadTransactionDraft,
+  saveTransactionDraft,
+  type TransactionDraft,
+} from "@/lib/transaction-draft";
 import {
   cn,
   friendlyError,
@@ -310,6 +318,67 @@ export function TransactionPanel({
     failed: number;
   } | null>(null);
   const [batchCompleted, setBatchCompleted] = useState(false);
+
+  // Saved form draft (#1240): the stored copy is offered back once on mount and
+  // is left alone until the user recovers or discards it.
+  const [savedDraft, setSavedDraft] = useState<TransactionDraft | null>(loadTransactionDraft);
+
+  useEffect(() => {
+    if (savedDraft) return;
+    if (!destDirty && !amountDirty && memo === defaultMemo) return;
+    if (!dest && !amount && !memo) {
+      clearTransactionDraft();
+    } else {
+      saveTransactionDraft({ destination: dest, amount, memoType, memo });
+    }
+  }, [savedDraft, destDirty, amountDirty, dest, amount, memoType, memo, defaultMemo]);
+
+  function recoverDraft() {
+    if (!savedDraft) return;
+    setDest(savedDraft.destination);
+    setAmount(savedDraft.amount);
+    if (MEMO_TYPES.some((m) => m.value === savedDraft.memoType)) {
+      setMemoType(savedDraft.memoType as MemoType);
+    }
+    setMemo(savedDraft.memo);
+    setDestDirty(savedDraft.destination !== "");
+    setAmountDirty(savedDraft.amount !== "");
+    setSavedDraft(null);
+  }
+
+  function discardDraft() {
+    clearTransactionDraft();
+    setSavedDraft(null);
+  }
+
+  // Paste & Validate (#1241): only a valid address from the clipboard is inserted.
+  const [pasteError, setPasteError] = useState<string | null>(null);
+
+  async function handlePasteAddress() {
+    setPasteError(null);
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!validateStellarAddress(text)) {
+        setPasteError("Clipboard does not contain a valid Stellar address");
+        return;
+      }
+      setDest(text);
+      setDestDirty(true);
+    } catch {
+      setPasteError("Could not read the clipboard");
+    }
+  }
+
+  // USD equivalent (#1242): off by default, and nothing is fetched while hidden.
+  const [showUsd, setShowUsd] = useState(false);
+  const { price: xlmUsdPrice, failed: usdPriceFailed } = useXlmUsdPrice(showUsd);
+
+  // Recent recipients (#1243): shown while the destination field has focus.
+  const [recents, setRecents] = useState<string[]>(loadRecentRecipients);
+  const [showRecents, setShowRecents] = useState(false);
+  const recentMatches = recents.filter(
+    (a) => a !== dest.trim() && a.includes(dest.trim()),
+  );
 
   // Cancel and reset in-flight transaction or batch if the network switches mid-transaction (#1166)
   const prevNetworkRef = useRef(network?.name);
@@ -714,6 +783,8 @@ export function TransactionPanel({
         `${amount.trim()} ${selectedAsset} to ${dest.trim()}`,
       );
       onSuccess?.(data!);
+      setRecents(addRecentRecipient(dest.trim()));
+      clearTransactionDraft();
       setDest("");
       setAmount("");
       setMemo("");
@@ -1394,6 +1465,20 @@ export function TransactionPanel({
             }}
             className="flex flex-col gap-5"
           >
+            {savedDraft && (
+              <div
+                data-testid="draft-recovery"
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12px] text-ink-2"
+              >
+                <span className="flex-1">Recover your unsaved transaction?</span>
+                <Button type="button" variant="ghost" size="sm" onClick={recoverDraft}>
+                  Recover
+                </Button>
+                <Button type="button" variant="ghost" size="sm" onClick={discardDraft}>
+                  Discard
+                </Button>
+              </div>
+            )}
             {templates.length > 0 && (
               <div className="flex items-end gap-2">
                 <div className="flex-1">
@@ -1433,10 +1518,15 @@ export function TransactionPanel({
             }}>
             <Input
               label="Destination Address"
-              onFocus={() => setFavoritesOpen(true)}
+              onFocus={() => {
+                setFavoritesOpen(true);
+                setShowRecents(true);
+              }}
               onKeyDown={(event) => { if (event.key === "Escape") setFavoritesOpen(false); }}
               placeholder="G..."
               value={dest}
+              autoComplete="off"
+              onBlur={() => setShowRecents(false)}
               onChange={(e) => {
                 setDest(e.target.value);
                 setDestDirty(true);
@@ -1467,6 +1557,48 @@ export function TransactionPanel({
                 ))}
               </ul>
             )}
+            {showRecents && recentMatches.length > 0 && (
+              <ul
+                aria-label="Recent recipients"
+                data-testid="recent-recipients"
+                className="-mt-4 flex flex-col overflow-hidden rounded-lg border border-line bg-surface-2"
+              >
+                {recentMatches.map((addr) => (
+                  <li key={addr}>
+                    <button
+                      type="button"
+                      title={addr}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setDest(addr);
+                        setDestDirty(true);
+                        setShowRecents(false);
+                      }}
+                      className="w-full px-3 py-2 text-left font-mono text-[12px] text-ink-2 hover:bg-surface-3"
+                    >
+                      {truncateAddress(addr, 8, 8)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="-mt-3 flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handlePasteAddress}
+                disabled={state === "loading"}
+                data-testid="paste-address-btn"
+              >
+                Paste &amp; Validate
+              </Button>
+              {pasteError && (
+                <span role="alert" className="text-[11px] text-red">
+                  {pasteError}
+                </span>
+              )}
+            </div>
             </div>
             <Select
               label="Asset"
@@ -1526,68 +1658,32 @@ export function TransactionPanel({
               }
               disabled={state === "loading"}
             />
-            <div className="flex gap-2" data-testid="amount-presets">
-              {[
-                { label: "25%", fraction: 0.25 },
-                { label: "50%", fraction: 0.5 },
-                { label: "75%", fraction: 0.75 },
-                { label: "Max", fraction: 1 },
-              ].map((p) => (
-                <Button
-                  key={p.label}
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => applyPreset(p.fraction)}
-                  disabled={state === "loading" || !(presetBase > 0)}
-                  data-testid={`amount-preset-${p.label.toLowerCase()}`}
-                >
-                  {p.label}
-                </Button>
-              ))}
-            </div>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setShowSimulation((v) => !v)}
-              disabled={state === "loading"}
-              data-testid="simulate-button"
-            >
-              {showSimulation ? "Hide simulation" : "Simulate"}
-            </Button>
-            {showSimulation && (
-              <div
-                className="rounded-lg border border-line bg-surface-2 p-3 text-[12px] flex flex-col gap-1.5"
-                data-testid="simulation-result"
+            <div className="-mt-3 flex items-center gap-2 text-[11px] text-ink-3">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowUsd((v) => !v)}
+                aria-pressed={showUsd}
+                data-testid="toggle-usd-btn"
               >
-                <div className="flex justify-between">
-                  <span className="text-ink-3">{selectedAsset} before</span>
-                  <span className="font-mono text-ink">
-                    {selectedAssetBalance?.balance ?? "0"}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-ink-3">{selectedAsset} after</span>
-                  <span
-                    className={cn(
-                      "font-mono",
-                      simulatedAssetAfter < 0 ? "text-red" : "text-ink",
-                    )}
-                  >
-                    {isAmountValid ? simulatedAssetAfter.toFixed(decimals) : "-"}
-                  </span>
-                </div>
-                {!isSendingXlm && (
-                  <div className="flex justify-between">
-                    <span className="text-ink-3">XLM after fee</span>
-                    <span className="font-mono text-ink">
-                      {simulatedXlmAfter.toFixed(decimals)}
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
+                {showUsd ? "Hide USD value" : "Show USD value"}
+              </Button>
+              {showUsd && selectedAsset === "XLM" && (
+                <span data-testid="usd-equivalent">
+                  {usdPriceFailed && xlmUsdPrice === null
+                    ? "USD price unavailable"
+                    : xlmUsdPrice === null
+                      ? "Loading USD price…"
+                      : isAmountValid
+                        ? `≈ $${(parsedAmount * xlmUsdPrice).toLocaleString("en-US", {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })} USD`
+                        : `1 XLM ≈ $${xlmUsdPrice.toFixed(4)} USD`}
+                </span>
+              )}
+            </div>
             {amountDirty && exceedsSpendableBalance && (
               <Badge variant="error" dot live data-testid="balance-warning-badge">
                 Exceeds spendable balance (amount + est. fee of {estimatedFeeXlm.toFixed(7)}{" "}
