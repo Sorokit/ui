@@ -55,6 +55,11 @@ export {
 
 // Error handling
 export { ErrorBoundary } from "./ErrorBoundary";
+export type {
+  ExchangeRateDisplayProps,
+  ExchangeRateResponse,
+} from "./ExchangeRateDisplay";
+export { ExchangeRateDisplay } from "./ExchangeRateDisplay";
 
 // Wallet
 export { AccountCard, AccountCardCompact } from "./AccountCard";
