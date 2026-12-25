@@ -194,7 +194,7 @@ export function TransactionPanel({
   defaultAmount = "",
   defaultMemo = "",
   previewMode = true,
-  confirmRecipient = true,
+  confirmRecipient = false,
   decimals = 7,
   onSuccess,
   onError,

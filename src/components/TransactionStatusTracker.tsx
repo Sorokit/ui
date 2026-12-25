@@ -511,7 +511,7 @@ export function TransactionStatusTracker({
                     </div>
                     <div className="flex items-center gap-2">
                       <button
-                        onClick={() => printReceipt(entry, network)}
+                        onClick={() => printReceiptFrame(entry, network)}
                         className="rounded-md border border-line bg-surface px-2.5 py-1.5 text-[11px] text-ink-3 transition-colors hover:bg-surface-2"
                         aria-label={`Print receipt for transaction ${entry.hash}`}
                         title="Print receipt"
@@ -643,7 +643,7 @@ function escapeHtml(value: string): string {
  * into a hidden, sandboxed iframe (no scripts) so only the receipt is printed,
  * and every value is escaped.
  */
-function printReceipt(entry: TrackedTransaction, network: NetworkInfo | null) {
+function printReceiptFrame(entry: TrackedTransaction, network: NetworkInfo | null) {
   const rows: Array<[string, string | null]> = [
     ["Transaction hash", entry.hash],
     ["Status", getStatusLabel(entry.status)],

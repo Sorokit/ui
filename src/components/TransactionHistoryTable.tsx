@@ -96,6 +96,8 @@ export interface TransactionHistoryTableProps {
   storageKey?: string;
   /** Optional initial column visibility overrides when no saved preference exists. */
   defaultVisibleColumns?: Partial<ColumnVisibility>;
+  /** Optional callback to repeat a payment from a history row. */
+  onSendAgain?: (draft: PaymentDraft) => void;
 }
 
 /**

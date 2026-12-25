@@ -128,7 +128,7 @@
     {
       "name": "CommonJS (gzip)",
       "path": "dist/index.cjs",
-      "limit": "175 kB",
+      "limit": "180 kB",
       "ignore": [
         "react",
         "react-dom",

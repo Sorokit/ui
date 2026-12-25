@@ -7,7 +7,7 @@ import { SkeletonCard } from "@/components/ui/Skeleton";
 import { useOptionalToast } from "@/context/ToastContext";
 import { useSorokit } from "@/context/useSorokit";
 import type { ClaimableBalance } from "@/lib/client";
-import { cn, formatBalance, truncateAddress } from "@/lib/utils";
+import { cn, formatBalance, safeFormat, truncateAddress } from "@/lib/utils";
 
 function isPredicateExpired(predicate: unknown, _currentTime: number): boolean {
   if (!predicate || typeof predicate !== "object") return false;

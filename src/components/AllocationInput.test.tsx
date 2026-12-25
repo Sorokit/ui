@@ -71,8 +71,13 @@ describe("AllocationInput", () => {
   describe("pasted values (issue #1274)", () => {
     it("validates and accepts a valid pasted allocation", () => {
       const onChange = vi.fn();
+      // Totals start at 100% so the row is not flagged for an invalid total.
       render(
-        <AllocationInput assets={ASSETS} targets={{ XLM: 50 }} onChange={onChange} />,
+        <AllocationInput
+          assets={ASSETS}
+          targets={{ XLM: 50, USDC: 50 }}
+          onChange={onChange}
+        />,
       );
 
       const input = screen.getByLabelText("Target allocation for XLM");
@@ -80,7 +85,7 @@ describe("AllocationInput", () => {
         clipboardData: { getData: () => "42.5" },
       });
 
-      expect(onChange).toHaveBeenCalledWith({ XLM: 42.5 });
+      expect(onChange).toHaveBeenCalledWith({ XLM: 42.5, USDC: 50 });
       expect(input).not.toHaveAttribute("aria-invalid");
     });
 

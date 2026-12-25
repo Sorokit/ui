@@ -136,7 +136,7 @@ export function evaluateReports(reports, assertions) {
     const [level, options] = Array.isArray(rule) ? rule : [rule, {}];
     const safeOptions = options && typeof options === "object" ? options : {};
 
-    let actual = null;
+    let actual;
     if (key.startsWith("categories:")) {
       const categoryId = key.slice("categories:".length);
       const scores = reports
