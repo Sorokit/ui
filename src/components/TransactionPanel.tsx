@@ -10,8 +10,10 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useOptionalToast } from "@/context/ToastContext";
 import { useSorokit } from "@/context/useSorokit";
+import { useUndoHistory } from "@/hooks/useUndoHistory";
 import { logAuditEvent } from "@/lib/audit-log";
 import { type NetworkInfo, type TxResult } from "@/lib/client";
+import type { PaymentDraft } from "@/lib/payment-draft";
 import {
   cn,
   friendlyError,
@@ -113,6 +115,23 @@ export const MEMO_TYPES: { value: MemoType; label: string }[] = [
 const MEMO_HASH_HEX_LENGTH = 64;
 const MEMO_HASH_HEX_PATTERN = /^[0-9a-fA-F]{64}$/;
 
+/**
+ * Returns an error message when a text memo cannot be encoded as valid UTF-8
+ * (for example a lone UTF-16 surrogate from a pasted invalid byte sequence),
+ * otherwise null. Valid text, including emoji, round-trips unchanged through
+ * TextEncoder/TextDecoder. Issue #1215.
+ */
+export function getMemoTextUtf8Error(value: string): string | null {
+  if (value === "") return null;
+  try {
+    const encoded = new TextEncoder().encode(value);
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(encoded);
+    return decoded === value ? null : "Memo contains invalid UTF-8 characters";
+  } catch {
+    return "Memo contains invalid UTF-8 characters";
+  }
+}
+
 export interface MultiSendRow {
   id: string;
   destination: string;
@@ -121,6 +140,19 @@ export interface MultiSendRow {
   status: "idle" | "submitting" | "success" | "error";
   error?: string;
   txHash?: string;
+}
+
+const FAVORITE_RECIPIENTS_KEY = "sorokit.favorite-recipients";
+
+function readFavoriteRecipients(): string[] {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(FAVORITE_RECIPIENTS_KEY) ?? "[]");
+    return Array.isArray(data)
+      ? [...new Set(data.filter((item): item is string => typeof item === "string" && validateStellarAddress(item)))].slice(0, 50)
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -137,10 +169,13 @@ function formatXlm(value: number): string {
 }
 
 export interface TransactionPanelProps {
+  draft?: PaymentDraft;
   defaultDestination?: string;
   defaultAmount?: string;
   defaultMemo?: string;
   previewMode?: boolean;
+  /** Ask the user to re-check the recipient address before submitting. */
+  confirmRecipient?: boolean;
   decimals?: number;
   onSuccess?: (result: TxResult) => void;
   onError?: (error: string) => void;
@@ -154,10 +189,12 @@ export interface TransactionPanelProps {
 }
 
 export function TransactionPanel({
+  draft,
   defaultDestination = "",
   defaultAmount = "",
   defaultMemo = "",
   previewMode = true,
+  confirmRecipient = true,
   decimals = 7,
   onSuccess,
   onError,
@@ -177,17 +214,40 @@ export function TransactionPanel({
   } = useSorokit();
   const toast = useOptionalToast();
   const [dest, setDest] = useState(defaultDestination);
+  const [favorites, setFavorites] = useState(readFavoriteRecipients);
+  const [favoritesOpen, setFavoritesOpen] = useState(false);
+  const [sentRecipient, setSentRecipient] = useState("");
+
+  function toggleFavorite(recipient: string) {
+    const next = favorites.includes(recipient)
+      ? favorites.filter((entry) => entry !== recipient)
+      : [recipient, ...favorites].slice(0, 50);
+    setFavorites(next);
+    try {
+      localStorage.setItem(FAVORITE_RECIPIENTS_KEY, JSON.stringify(next));
+    } catch {
+      // Keep the current list usable when browser storage is unavailable.
+    }
+  }
   const [destDirty, setDestDirty] = useState(false);
   const [amount, setAmount] = useState(defaultAmount);
   const [amountDirty, setAmountDirty] = useState(false);
   const [asset, setAsset] = useState("XLM");
   const [memoType, setMemoType] = useState<MemoType>("text");
   const [memo, setMemo] = useState(defaultMemo);
+  const [clearedForm, setClearedForm] = useState<{
+    dest: string;
+    amount: string;
+    memo: string;
+  } | null>(null);
   const [state, setState] = useState<State>("idle");
+  const [receiptAmount, setReceiptAmount] = useState<string>();
   const [result, setResult] = useState<TxResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<TransactionPreviewData | null>(null);
   const [isBuildingPreview, setIsBuildingPreview] = useState(false);
+  const [confirmingRecipient, setConfirmingRecipient] = useState(false);
+  const [showSimulation, setShowSimulation] = useState(false);
   const [estimatedFeeXlm, setEstimatedFeeXlm] = useState(0);
 
   // Template state
@@ -207,7 +267,37 @@ export function TransactionPanel({
   const isBatchSubmittingRef = useRef(false);
   const formId = useId();
 
+  // Ctrl+Z / Ctrl+Shift+Z history of the single payment fields.
+  const { undo, redo } = useUndoHistory(
+    { dest, amount, asset, memoType, memo },
+    (values) => {
+      setDest(values.dest);
+      setAmount(values.amount);
+      setAsset(values.asset);
+      setMemoType(values.memoType);
+      setMemo(values.memo);
+      setDestDirty(true);
+      setAmountDirty(true);
+    },
+  );
+
   const [mode, setMode] = useState<"single" | "multi">(defaultMode);
+  const loadedDraft = useRef<PaymentDraft | undefined>(undefined);
+  useEffect(() => {
+    if (!draft || draft === loadedDraft.current || state === "loading") return;
+    loadedDraft.current = draft;
+    setMode("single");
+    setDest(draft.destination);
+    setDestDirty(false);
+    setAsset(draft.asset);
+    setAmount(draft.amount);
+    setAmountDirty(false);
+    setMemo("");
+    setPreview(null);
+    setResult(null);
+    setError(null);
+    setState("idle");
+  }, [draft, state]);
   const [multiRows, setMultiRows] = useState<MultiSendRow[]>([
     { id: "row-1", destination: "", amount: "", asset: "XLM", status: "idle" },
     { id: "row-2", destination: "", amount: "", asset: "XLM", status: "idle" },
@@ -292,6 +382,8 @@ export function TransactionPanel({
   const isMemoHashType = memoType === "hash" || memoType === "return";
   const isMemoHashValid =
     !isMemoHashType || (memo.trim() !== "" && MEMO_HASH_HEX_PATTERN.test(memo.trim()));
+  const memoUtf8Error =
+    memoType === "text" ? getMemoTextUtf8Error(memo) : null;
 
   // Get XLM balance from balances array
   const xlmBalance = balances.find((b) => b.asset === "XLM")?.balance || "0";
@@ -328,6 +420,26 @@ export function TransactionPanel({
     hasSufficientBalance &&
     remainingXlmAfterTx < lowBalanceThreshold;
 
+  // Share of the spendable balance, floored so the result never overshoots it.
+  const presetBase = isSendingXlm
+    ? Math.max(spendableXlm, 0)
+    : selectedAssetBalance
+      ? parseFloat(selectedAssetBalance.balance)
+      : 0;
+  function applyPreset(fraction: number) {
+    const scale = 10 ** decimals;
+    const value = Math.floor(presetBase * fraction * scale + 1e-9) / scale;
+    setAmount(value.toFixed(decimals).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "") || "0");
+    setAmountDirty(true);
+  }
+
+  // Before/after balances for the form as filled in right now.
+  const simulatedAssetAfter =
+    (selectedAssetBalance ? parseFloat(selectedAssetBalance.balance) : 0) -
+    (isNaN(parsedAmount) ? 0 : parsedAmount) -
+    (isSendingXlm ? estimatedFeeXlm : 0);
+  const simulatedXlmAfter = xlmBalanceNumber - estimatedFeeXlm;
+
   const canSubmit =
     isConnected &&
     isDestValid &&
@@ -335,7 +447,8 @@ export function TransactionPanel({
     isAmountValid &&
     hasSufficientBalance &&
     isMemoIdValid &&
-    isMemoHashValid;
+    isMemoHashValid &&
+    memoUtf8Error === null;
 
   function addMultiRow() {
     setMultiRows((prev) => [
@@ -359,6 +472,26 @@ export function TransactionPanel({
     setMultiRows((prev) =>
       prev.map((r) => (r.id === id ? { ...r, ...updates } : r)),
     );
+  }
+
+  function redoForm() {
+    if (!clearedForm) return;
+    setDest(clearedForm.dest);
+    setAmount(clearedForm.amount);
+    setMemo(clearedForm.memo);
+    setDestDirty(true);
+    setAmountDirty(true);
+    setClearedForm(null);
+  }
+
+  function clearForm() {
+    if (dest || amount || memo) setClearedForm({ dest, amount, memo });
+    setDest("");
+    setAmount("");
+    setMemo("");
+    setDestDirty(false);
+    setAmountDirty(false);
+    setError(null);
   }
 
   function resetMultiSend() {
@@ -513,6 +646,13 @@ export function TransactionPanel({
       setState("error");
       return;
     }
+    const utf8Error = memoType === "text" ? getMemoTextUtf8Error(memo) : null;
+    if (utf8Error) {
+      setError(utf8Error);
+      setState("error");
+      onError?.(utf8Error);
+      return;
+    }
     isSubmittingRef.current = true;
 
     // Cancel previous requests
@@ -556,6 +696,8 @@ export function TransactionPanel({
         onError?.(message);
         return;
       }
+      setReceiptAmount(`${amount} ${selectedAsset}`);
+      setSentRecipient(dest.trim());
       setResult(data);
       setState("success");
       toast?.success("Transaction sent", {
@@ -819,6 +961,14 @@ export function TransactionPanel({
     e.preventDefault();
     if (state === "loading" || !address || !canSubmit || isSubmittingRef.current)
       return;
+    if (confirmRecipient) {
+      setConfirmingRecipient(true);
+      return;
+    }
+    continueSubmit();
+  }
+
+  function continueSubmit() {
     if (scheduledTime) {
       handleScheduleTransaction();
       return;
@@ -962,7 +1112,12 @@ export function TransactionPanel({
                 )}
               </div>
             </div>
-            <TransactionStatusTracker hash={result.hash} className="mt-2" />
+            {sentRecipient && (
+              <Button type="button" size="sm" variant="ghost" onClick={() => toggleFavorite(sentRecipient)}>
+                {favorites.includes(sentRecipient) ? "Remove favorite recipient" : "☆ Favorite recipient"}
+              </Button>
+            )}
+            <TransactionStatusTracker hash={result.hash} amount={receiptAmount} className="mt-2" />
           </div>
         ) : !isConnected ? (
           <div className="flex flex-col items-center gap-3 py-8">
@@ -1227,6 +1382,12 @@ export function TransactionPanel({
             id={formId}
             onSubmit={handleFormSubmit}
             onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+                e.preventDefault();
+                if (e.shiftKey) redo();
+                else undo();
+                return;
+              }
               if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
                 handleFormSubmit(e);
               }
@@ -1267,8 +1428,13 @@ export function TransactionPanel({
                 )}
               </div>
             )}
+            <div onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setFavoritesOpen(false);
+            }}>
             <Input
               label="Destination Address"
+              onFocus={() => setFavoritesOpen(true)}
+              onKeyDown={(event) => { if (event.key === "Escape") setFavoritesOpen(false); }}
               placeholder="G..."
               value={dest}
               onChange={(e) => {
@@ -1288,6 +1454,20 @@ export function TransactionPanel({
               }
               disabled={state === "loading"}
             />
+            {favoritesOpen && favorites.length > 0 && (
+              <ul aria-label="Favorite recipients" className="mt-1 rounded-lg border border-line bg-surface p-2">
+                {favorites.map((recipient) => (
+                  <li key={recipient} className="flex items-center gap-2">
+                    <button type="button" className="min-w-0 flex-1 truncate text-left" title={recipient}
+                      onClick={() => { setDest(recipient); setDestDirty(true); setFavoritesOpen(false); }}>
+                      {recipient}
+                    </button>
+                    <button type="button" aria-label={`Remove favorite ${recipient}`} onClick={() => toggleFavorite(recipient)}>×</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            </div>
             <Select
               label="Asset"
               value={selectedAsset}
@@ -1346,6 +1526,68 @@ export function TransactionPanel({
               }
               disabled={state === "loading"}
             />
+            <div className="flex gap-2" data-testid="amount-presets">
+              {[
+                { label: "25%", fraction: 0.25 },
+                { label: "50%", fraction: 0.5 },
+                { label: "75%", fraction: 0.75 },
+                { label: "Max", fraction: 1 },
+              ].map((p) => (
+                <Button
+                  key={p.label}
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => applyPreset(p.fraction)}
+                  disabled={state === "loading" || !(presetBase > 0)}
+                  data-testid={`amount-preset-${p.label.toLowerCase()}`}
+                >
+                  {p.label}
+                </Button>
+              ))}
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowSimulation((v) => !v)}
+              disabled={state === "loading"}
+              data-testid="simulate-button"
+            >
+              {showSimulation ? "Hide simulation" : "Simulate"}
+            </Button>
+            {showSimulation && (
+              <div
+                className="rounded-lg border border-line bg-surface-2 p-3 text-[12px] flex flex-col gap-1.5"
+                data-testid="simulation-result"
+              >
+                <div className="flex justify-between">
+                  <span className="text-ink-3">{selectedAsset} before</span>
+                  <span className="font-mono text-ink">
+                    {selectedAssetBalance?.balance ?? "0"}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-ink-3">{selectedAsset} after</span>
+                  <span
+                    className={cn(
+                      "font-mono",
+                      simulatedAssetAfter < 0 ? "text-red" : "text-ink",
+                    )}
+                  >
+                    {isAmountValid ? simulatedAssetAfter.toFixed(decimals) : "-"}
+                  </span>
+                </div>
+                {!isSendingXlm && (
+                  <div className="flex justify-between">
+                    <span className="text-ink-3">XLM after fee</span>
+                    <span className="font-mono text-ink">
+                      {simulatedXlmAfter.toFixed(decimals)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
             {amountDirty && exceedsSpendableBalance && (
               <Badge variant="error" dot live data-testid="balance-warning-badge">
                 Exceeds spendable balance (amount + est. fee of {estimatedFeeXlm.toFixed(7)}{" "}
@@ -1403,11 +1645,13 @@ export function TransactionPanel({
                     );
                   }}
                   error={
-                    memoType === "id" && memo.trim() !== "" && !isMemoIdValid
-                      ? "Memo ID must be an unsigned integer"
-                      : isMemoHashType && memo.trim() !== "" && !isMemoHashValid
-                        ? `Memo must be a ${MEMO_HASH_HEX_LENGTH}-character hex string`
-                        : undefined
+                    memoType === "text" && memoUtf8Error
+                      ? memoUtf8Error
+                      : memoType === "id" && memo.trim() !== "" && !isMemoIdValid
+                        ? "Memo ID must be an unsigned integer"
+                        : isMemoHashType && memo.trim() !== "" && !isMemoHashValid
+                          ? `Memo must be a ${MEMO_HASH_HEX_LENGTH}-character hex string`
+                          : undefined
                   }
                   disabled={state === "loading"}
                 />
@@ -1589,6 +1833,47 @@ export function TransactionPanel({
         </div>
       </div>
 
+      {confirmingRecipient && (
+        <div
+          className="px-5 py-4 border-t border-line flex flex-col gap-3"
+          role="alertdialog"
+          aria-label="Confirm recipient"
+          data-testid="confirm-recipient"
+        >
+          <p className="text-[12px] font-medium text-ink-2">
+            Is this the right recipient?
+          </p>
+          <p
+            className="font-mono text-[13px] font-semibold text-ink break-all"
+            data-testid="confirm-recipient-address"
+          >
+            {dest.trim()}
+          </p>
+          <div className="flex gap-2 justify-end">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setConfirmingRecipient(false)}
+              data-testid="confirm-recipient-edit"
+            >
+              Go back and edit
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setConfirmingRecipient(false);
+                if (canSubmit) continueSubmit();
+              }}
+              data-testid="confirm-recipient-yes"
+            >
+              Yes, continue
+            </Button>
+          </div>
+        </div>
+      )}
+
       <div className="px-5 py-4 border-t border-line flex items-center gap-3">
         {mode === "multi" ? (
           <div className="flex flex-wrap items-center gap-3 w-full">
@@ -1644,12 +1929,33 @@ export function TransactionPanel({
             New Transaction
           </Button>
         ) : (
+          <>
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            onClick={clearForm}
+            data-testid="clear-form"
+          >
+            Clear Form
+          </Button>
+          {clearedForm && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              onClick={redoForm}
+              data-testid="redo-form"
+            >
+              Redo
+            </Button>
+          )}
           <Button
             type="submit"
             form={formId}
             size="md"
             loading={state === "loading" || isBuildingPreview}
-            disabled={!canSubmit}
+            disabled={!canSubmit || confirmingRecipient}
             data-testid="submit-transaction"
           >
             {state === "loading"
@@ -1660,6 +1966,7 @@ export function TransactionPanel({
                   ? `Schedule ${selectedAsset}`
                   : `Send ${selectedAsset}`}
           </Button>
+          </>
         )}
       </div>
 

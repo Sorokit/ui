@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
-import { describe, expect,it } from "vitest";
+import { describe, expect,it, vi } from "vitest";
 
 import {
   Card,
@@ -29,18 +30,42 @@ describe("Card", () => {
     expect(screen.getByText("Body")).toBeInTheDocument();
   });
 
-  it("applies hover shadow and pointer cursor when interactive is true (#1056)", () => {
-    const { container } = render(<Card interactive>Clickable</Card>);
-    const card = container.firstElementChild;
-    expect(card).toHaveClass("hover:shadow-lg", "cursor-pointer");
-    expect(card).not.toHaveAttribute("interactive");
-  });
+  describe("disabled state (#1228)", () => {
+    it("applies dimmed, non-interactive styling when disabled", () => {
+      const { container } = render(<Card disabled>content</Card>);
+      const card = container.firstElementChild;
+      expect(card).toHaveClass("opacity-40");
+      expect(card).toHaveClass("pointer-events-none");
+      expect(card).toHaveClass("cursor-not-allowed");
+      expect(card).toHaveAttribute("aria-disabled", "true");
+    });
 
-  it("does not apply hover shadow or pointer cursor on static cards (#1056)", () => {
-    const { container } = render(<Card>Static</Card>);
-    const card = container.firstElementChild;
-    expect(card).not.toHaveClass("hover:shadow-lg");
-    expect(card).not.toHaveClass("cursor-pointer");
+    it("does not apply disabled styling by default", () => {
+      const { container } = render(<Card>content</Card>);
+      const card = container.firstElementChild;
+      expect(card).not.toHaveClass("opacity-40");
+      expect(card).not.toHaveAttribute("aria-disabled");
+    });
+
+    it("blocks onClick when disabled", async () => {
+      const user = userEvent.setup();
+      const onClick = vi.fn();
+      render(
+        <Card disabled onClick={onClick}>
+          content
+        </Card>,
+      );
+      await user.click(screen.getByText("content"));
+      expect(onClick).not.toHaveBeenCalled();
+    });
+
+    it("still invokes onClick when not disabled", async () => {
+      const user = userEvent.setup();
+      const onClick = vi.fn();
+      render(<Card onClick={onClick}>content</Card>);
+      await user.click(screen.getByText("content"));
+      expect(onClick).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

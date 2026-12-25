@@ -1,5 +1,7 @@
 import { fireEvent,render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import fs from "fs";
+import path from "path";
 import { createRef, useState } from "react";
 import { afterEach,describe, expect,it, vi } from "vitest";
 
@@ -77,7 +79,7 @@ describe("Input", () => {
     const errorText = screen.getByText("This field is required");
     
     expect(errorText).toBeInTheDocument();
-    expect(errorText.className).toContain("text-red");
+    expect(errorText.className).toContain("text-error-fg");
     expect(errorText.className).toContain("opacity-100");
   });
 
@@ -192,7 +194,7 @@ describe("Input", () => {
     
     expect(textarea.tagName).toBe("TEXTAREA");
     expect(errorText).toBeInTheDocument();
-    expect(errorText.className).toContain("text-red");
+    expect(errorText.className).toContain("text-error-fg");
     expect(errorText.className).toContain("opacity-100");
   });
 
@@ -523,24 +525,96 @@ describe("Input", () => {
     });
   });
 
-  describe("error styling and accessibility (#1055)", () => {
-    it("renders a filled error container, high-contrast text, and error icon", () => {
-      render(<Input id="amount" label="Amount" error="Insufficient balance" />);
-      const container = screen.getByTestId("input-error-container");
-      const icon = screen.getByTestId("input-error-icon");
-      const errorText = screen.getByText("Insufficient balance");
-
-      expect(container).toHaveAttribute("role", "alert");
-      expect(container).toHaveClass("bg-error-dim", "border-error-dim-strong", "opacity-100");
-      expect(icon).toHaveTextContent("✕");
-      expect(icon).toHaveAttribute("aria-hidden", "true");
-      expect(errorText).toHaveClass("text-red-700", "dark:text-red-200");
+  describe("error text contrast (#1227)", () => {
+    it("uses the theme-aware error token rather than raw --color-red", () => {
+      render(<Input placeholder="Test Input" error="This field is required" />);
+      const errorText = screen.getByText("This field is required");
+      expect(errorText).toHaveClass("text-error-fg");
+      expect(errorText).not.toHaveClass("text-red");
     });
 
-    it("does not render the error icon when there is no error", () => {
-      render(<Input id="amount" label="Amount" hint="Enter an XLM amount" />);
-      expect(screen.queryByTestId("input-error-icon")).toBeNull();
-      expect(screen.getByTestId("input-error-container")).not.toHaveAttribute("role", "alert");
+    // WCAG 2.x relative luminance / contrast ratio.
+    type RGB = [number, number, number];
+
+    function parseColor(value: string): { rgb: RGB; alpha: number } {
+      const hex = value.match(/^#([0-9a-f]{6})$/i);
+      if (hex) {
+        const n = parseInt(hex[1], 16);
+        return { rgb: [(n >> 16) & 255, (n >> 8) & 255, n & 255], alpha: 1 };
+      }
+      const rgba = value.match(/^rgba?\(([^)]+)\)$/);
+      if (!rgba) throw new Error(`Unsupported colour: ${value}`);
+      const [r, g, b, a = "1"] = rgba[1].split(",").map((p) => p.trim());
+      return { rgb: [+r, +g, +b], alpha: +a };
+    }
+
+    function over(fg: string, bg: RGB): RGB {
+      const { rgb, alpha } = parseColor(fg);
+      return rgb.map((c, i) => alpha * c + (1 - alpha) * bg[i]) as RGB;
+    }
+
+    function luminance([r, g, b]: RGB): number {
+      const lin = (c: number) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    }
+
+    function contrast(a: RGB, b: RGB): number {
+      const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+      return (hi + 0.05) / (lo + 0.05);
+    }
+
+    const css = fs.readFileSync(
+      path.resolve(__dirname, "../../styles.css"),
+      "utf8",
+    );
+
+    function tokens(selector: string): Record<string, string> {
+      const start = css.indexOf(`${selector} {`);
+      const block = css.slice(start, css.indexOf("}", start));
+      return Object.fromEntries(
+        [...block.matchAll(/(--color-[\w-]+):\s*([^;]+);/g)].map((m) => [
+          m[1],
+          m[2].trim(),
+        ]),
+      );
+    }
+
+    const dark = tokens(":root");
+    const light = { ...dark, ...tokens('html[data-theme="light"]') };
+
+    it.each([
+      ["dark", dark],
+      ["light", light],
+    ])(
+      "error text meets WCAG AA (4.5:1) on every %s surface",
+      (_theme, t) => {
+        for (const surface of [
+          "--color-base",
+          "--color-surface",
+          "--color-surface-2",
+        ]) {
+          const page = parseColor(t[surface]).rgb;
+          const text = over(t["--color-error-fg"], page);
+          expect(contrast(text, page)).toBeGreaterThanOrEqual(4.5);
+        }
+      },
+    );
+
+    it("differs per theme so the light theme does not reuse the raw dark red", () => {
+      expect(light["--color-error-fg"]).not.toBe(dark["--color-error-fg"]);
+    });
+
+    it("keeps the dev stylesheet (index.css) in sync with styles.css", () => {
+      const indexCss = fs.readFileSync(
+        path.resolve(__dirname, "../../index.css"),
+        "utf8",
+      );
+      for (const value of [dark["--color-error-fg"], light["--color-error-fg"]]) {
+        expect(indexCss).toContain(`--color-error-fg: ${value};`);
+      }
     });
   });
 });

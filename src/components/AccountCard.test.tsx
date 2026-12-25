@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach,describe, expect, it, vi } from "vitest";
 
 import { useSorokit } from "@/context/useSorokit";
@@ -513,11 +513,11 @@ describe("AccountCard — Avatar Hashing & Clipboard Fallback", () => {
 
       const modal = screen.getByRole("dialog");
       expect(modal).toBeInTheDocument();
-      expect(screen.getByText("Account QR Code")).toBeInTheDocument();
-      expect(screen.getByText("GABC1234567890")).toBeInTheDocument();
+      expect(within(modal).getByText("Account QR Code")).toBeInTheDocument();
+      expect(within(modal).getAllByText("GABC1234567890").length).toBeGreaterThan(0);
 
       // Close modal
-      const closeBtn = screen.getByRole("button", { name: "Close" });
+      const closeBtn = within(modal).getByRole("button", { name: "Close" });
       fireEvent.click(closeBtn);
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });

@@ -701,4 +701,278 @@ describe("ContractInteractionBuilder", () => {
       );
     });
   });
+
+  describe("contract spec JSON parsing and error banner (#1036)", () => {
+    it("renders an error banner instead of a blank form for malformed JSON spec", () => {
+      render(<ContractInteractionBuilder spec="{invalid json" />);
+
+      const alert = screen.getByRole("alert");
+      expect(alert).toBeInTheDocument();
+      expect(
+        screen.getByText("Unable to load contract specification"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/could not be loaded/i),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("spec-parse-error").textContent).toBeTruthy();
+      expect(
+        screen.queryByRole("textbox", { name: "Contract Address" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("renders an error banner when JSON is valid syntax but missing required fields", () => {
+      render(
+        <ContractInteractionBuilder
+          spec={JSON.stringify({ contractId: MOCK_SPEC.contractId })}
+        />,
+      );
+
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(screen.getByTestId("spec-parse-error")).toHaveTextContent(
+        /Missing required field "methods"/,
+      );
+      expect(
+        screen.queryByRole("combobox", { name: "Method" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("renders an error banner when an object spec is missing contractId", () => {
+      const invalidObject = { methods: [] } as unknown as ContractSpec;
+      render(<ContractInteractionBuilder spec={invalidObject} />);
+
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(screen.getByTestId("spec-parse-error")).toHaveTextContent(
+        /Missing required field "contractId"/,
+      );
+    });
+
+    it("truncates raw parse error messages to at most 200 characters", () => {
+      const longError = "X".repeat(320);
+      const parseSpy = vi.spyOn(JSON, "parse").mockImplementationOnce(() => {
+        throw new SyntaxError(longError);
+      });
+
+      try {
+        render(<ContractInteractionBuilder spec="{bad" />);
+        const details = screen.getByTestId("spec-parse-error").textContent ?? "";
+        expect(details.length).toBeLessThanOrEqual(200);
+        expect(details.endsWith("…")).toBe(true);
+      } finally {
+        parseSpy.mockRestore();
+      }
+    });
+
+    it("provides a 'Copy spec' button that copies the raw spec to the clipboard", async () => {
+      const rawBadSpec = '{"contractId": broken}';
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText },
+        configurable: true,
+      });
+
+      render(<ContractInteractionBuilder spec={rawBadSpec} />);
+
+      const copyButton = screen.getByRole("button", { name: /copy spec/i });
+      expect(copyButton).toBeInTheDocument();
+
+      fireEvent.click(copyButton);
+
+      expect(writeText).toHaveBeenCalledWith(rawBadSpec);
+      expect(
+        await screen.findByRole("button", { name: /copied spec/i }),
+      ).toBeInTheDocument();
+    });
+
+    it("parses a valid JSON string spec and renders the interactive form", () => {
+      render(<ContractInteractionBuilder spec={JSON.stringify(MOCK_SPEC)} />);
+
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("textbox", { name: "Contract Address" }),
+      ).toHaveValue(MOCK_SPEC.contractId);
+      expect(screen.getByRole("combobox", { name: "Method" })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /transfer/ })).toBeInTheDocument();
+    });
+
+    it("clears the error banner when a valid spec is passed after a malformed one", () => {
+      const { rerender } = render(
+        <ContractInteractionBuilder spec="{malformed" />,
+      );
+
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("combobox", { name: "Method" }),
+      ).not.toBeInTheDocument();
+
+      rerender(<ContractInteractionBuilder spec={JSON.stringify(MOCK_SPEC)} />);
+
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("textbox", { name: "Contract Address" }),
+      ).toHaveValue(MOCK_SPEC.contractId);
+      expect(screen.getByRole("combobox", { name: "Method" })).toBeInTheDocument();
+    });
+  });
+});
+
+describe("ContractInteractionBuilder validation (#1301)", () => {
+  const VALID_ID = `C${"A".repeat(55)}`;
+
+  const selectMethod = (value: string) =>
+    fireEvent.change(screen.getByRole("combobox", { name: "Method" }), {
+      target: { value },
+    });
+  const type = (name: string, value: string) =>
+    fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
+  const generateButton = () =>
+    screen.getByRole("button", { name: "Generate Contract Call" });
+
+  describe("contract address", () => {
+    it.each([
+      ["blank", "   ", "Contract address is required"],
+      ["a G… account address", `G${"A".repeat(55)}`, "Contract address must start with 'C'"],
+      ["lowercase", `c${"a".repeat(55)}`, "Contract address must start with 'C'"],
+      ["one character short", `C${"A".repeat(54)}`, "Contract address is too short"],
+      ["one character long", `C${"A".repeat(56)}`, "Contract address is not a valid Soroban contract ID"],
+      ["outside base32", `C${"A".repeat(54)}1`, "Contract address is not a valid Soroban contract ID"],
+    ])("rejects an address that is %s", (_, value, message) => {
+      render(<ContractInteractionBuilder />);
+      type("Contract Address", value);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(message);
+      const input = screen.getByRole("textbox", { name: "Contract Address" });
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(input).toHaveAccessibleDescription(message);
+    });
+
+    it("clears the error once the address is corrected", () => {
+      render(<ContractInteractionBuilder />);
+      type("Contract Address", "invalid");
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+
+      type("Contract Address", ` ${VALID_ID} `);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("textbox", { name: "Contract Address" }),
+      ).toBeValid();
+    });
+
+    it("shows no error before the address is edited", () => {
+      render(<ContractInteractionBuilder />);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("method", () => {
+    const spec: ContractSpec = { ...MOCK_SPEC, contractId: VALID_ID };
+
+    it("ignores a method that is not in the contract spec", () => {
+      const onParamsReady = vi.fn();
+      render(
+        <ContractInteractionBuilder contractSpec={spec} onParamsReady={onParamsReady} />,
+      );
+      selectMethod("does_not_exist");
+
+      expect(screen.getByRole("combobox", { name: "Method" })).toHaveValue("");
+      expect(screen.queryByText("Arguments")).not.toBeInTheDocument();
+      expect(screen.queryByText("Generated Call Preview")).not.toBeInTheDocument();
+      expect(generateButton()).toBeDisabled();
+      fireEvent.click(generateButton());
+      expect(onParamsReady).not.toHaveBeenCalled();
+    });
+
+    it("blocks generation again when the method is deselected", () => {
+      render(<ContractInteractionBuilder contractSpec={spec} onParamsReady={vi.fn()} />);
+      selectMethod("name");
+      expect(generateButton()).toBeEnabled();
+
+      selectMethod("");
+      expect(generateButton()).toBeDisabled();
+    });
+
+    it("drops the previous method's argument values when the method changes", () => {
+      render(<ContractInteractionBuilder contractSpec={spec} onParamsReady={vi.fn()} />);
+      selectMethod("balance");
+      type("id", "GABC");
+      expect(generateButton()).toBeEnabled();
+
+      selectMethod("transfer");
+      expect(generateButton()).toBeDisabled();
+      selectMethod("balance");
+      expect(screen.getByRole("textbox", { name: "id" })).toHaveValue("");
+      expect(generateButton()).toBeDisabled();
+    });
+  });
+
+  describe("parameters", () => {
+    const specWithArg = (
+      argType: ContractSpec["methods"][number]["args"][number]["type"],
+    ): ContractSpec => ({
+      contractId: VALID_ID,
+      methods: [{ name: "call", args: [{ name: "value", type: argType }] }],
+    });
+
+    it("requires every argument, treating whitespace as empty", () => {
+      const onParamsReady = vi.fn();
+      render(
+        <ContractInteractionBuilder
+          contractSpec={{ ...MOCK_SPEC, contractId: VALID_ID }}
+          onParamsReady={onParamsReady}
+        />,
+      );
+      selectMethod("transfer");
+      type("from", "GFROM");
+      type("to", "GTO");
+      expect(generateButton()).toBeDisabled();
+
+      type("amount", "   ");
+      expect(generateButton()).toBeDisabled();
+
+      type("amount", "100");
+      expect(generateButton()).toBeEnabled();
+      fireEvent.click(generateButton());
+      expect(onParamsReady).toHaveBeenCalledWith(
+        expect.objectContaining({
+          contractId: VALID_ID,
+          method: "transfer",
+          args: ["GFROM", "GTO", "100"],
+        }),
+      );
+    });
+
+    it.each([
+      ["i128", "1.5", "Enter a whole number for i128 (no decimals, letters, or symbols)"],
+      ["u128", "0x10", "Enter a whole number for u128 (no decimals, letters, or symbols)"],
+      ["u128", "-1", `Value is out of range for u128 (0 to ${2n ** 128n - 1n})`],
+      ["i128", String(2n ** 127n), `Value is out of range for i128 (${-(2n ** 127n)} to ${2n ** 127n - 1n})`],
+      ["vec", "[1,", "Invalid JSON"],
+      ["struct", '{"owner":""}', "value.owner is empty — provide a value or remove this element"],
+      ["sequence", "[1,null]", "value[1] is empty — provide a value or remove this element"],
+    ] as const)("rejects a %s argument of %s", (argType, value, message) => {
+      render(<ContractInteractionBuilder contractSpec={specWithArg(argType)} />);
+      selectMethod("call");
+      type("value", value);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(message);
+      expect(screen.getByRole("textbox", { name: "value" })).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
+    });
+
+    it.each([
+      ["u128", "-1", String(2n ** 128n - 1n)],
+      ["i128", "abc", String(-(2n ** 127n))],
+      ["map", "{", '{"owner":"GABC"}'],
+    ] as const)("clears the %s error once the value is corrected", (argType, bad, good) => {
+      render(<ContractInteractionBuilder contractSpec={specWithArg(argType)} />);
+      selectMethod("call");
+      type("value", bad);
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+
+      type("value", good);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByRole("textbox", { name: "value" })).toBeValid();
+    });
+  });
 });

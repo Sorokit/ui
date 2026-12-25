@@ -245,7 +245,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             data-testid="input-error-container"
             role={error ? "alert" : undefined}
             className={cn(
-              "absolute inset-x-0 top-0 flex items-center gap-1.5 rounded-md border border-error-dim-strong bg-error-dim px-2 py-0.5 transition-opacity duration-150",
+              "absolute inset-x-0 top-0 text-[11px] text-error-fg transition-opacity duration-150",
               error ? "opacity-100" : "opacity-0 pointer-events-none",
             )}
           >

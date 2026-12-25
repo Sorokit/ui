@@ -4,6 +4,7 @@ import {
   cn,
   decodeMuxedAccount,
   formatTokenAmount,
+  friendlyError,
   isMuxedAccount,
   safeFormat,
   toXLM,
@@ -461,5 +462,145 @@ describe("xlmToStroops", () => {
     expect(xlmToStroops("1.12345678")).toBeNull();
     expect(xlmToStroops("abc")).toBeNull();
     expect(xlmToStroops("")).toBeNull();
+  });
+});
+
+describe("edge cases: special characters, emoji, RTL text, and very long strings (#1263)", () => {
+  const VALID_ADDRESS =
+    "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ";
+  const utf8Encoder = new TextEncoder();
+  const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+
+  /** Verifies a string contains no broken UTF-16 surrogates or invalid UTF-8 sequences. */
+  function expectWellFormedUtf8(value: string) {
+    expect(utf8Decoder.decode(utf8Encoder.encode(value))).toBe(value);
+  }
+
+  describe("truncateAddress & truncateAddressResponsive edge cases", () => {
+    const LONG_ASCII = `G${"A".repeat(1498)}Z`; // 1,500 chars
+    const LONG_EMOJI = "🚀".repeat(1000); // 1,000 code points (2,000 UTF-16 units)
+    const LONG_ARABIC = "م".repeat(1200); // 1,200 RTL Arabic code points
+    const LONG_MIXED = "!@مرحبا🚀".repeat(200); // 1,600 code points
+
+    it.each([
+      ["ASCII special characters and punctuation", "!@#$%^&*()_+-=[]{}|;':\",./<>?~\\"],
+      ["HTML/script-like special characters", "<script>alert(\"xss\")</script>"],
+      ["currency and typographic symbols", "€£¥©™•§¶†‡°±×÷€£¥©™"],
+      ["control and zero-width characters", "addr\twith\nlines\u200Bzero\u200Dwidth\0tail"],
+      ["4-byte emoji sequence", "😀🎉🚀🌟💎🔥🌈🎯🏆👑💰🪙"],
+      ["ZWJ family emoji sequence", "👨‍👩‍👧‍👦👨‍👩‍👧‍👦"],
+      ["Arabic RTL text", "مرحبا بالعالم في شبكة ستيلار سوروبان"],
+      ["Hebrew RTL text", "שלום עולם מרשת סטלאר סורובאן החדשה"],
+      ["mixed LTR/RTL text with BiDi markers", "\u200FInvoice #42 - فاتورة رقم ٤٢\u200E"],
+      ["very long ASCII string (1500 chars)", LONG_ASCII],
+      ["very long emoji string (1000 code points)", LONG_EMOJI],
+      ["very long Arabic RTL string (1200 chars)", LONG_ARABIC],
+      ["very long mixed special/RTL/emoji string (1600 code points)", LONG_MIXED],
+    ])("truncates %s safely without splitting code points", (_label, input) => {
+      const chars = Array.from(input);
+      expect(chars.length).toBeGreaterThan(10);
+
+      const truncated = truncateAddress(input);
+      expect(Array.from(truncated)).toHaveLength(13); // 6 + "..." + 4
+      expect(truncated).toBe(
+        `${chars.slice(0, 6).join("")}...${chars.slice(-4).join("")}`,
+      );
+      expectWellFormedUtf8(truncated);
+
+      const compact = truncateAddressResponsive(input, { compact: true });
+      expect(Array.from(compact)).toHaveLength(9); // 3 + "..." + 3
+      expect(compact).toBe(
+        `${chars.slice(0, 3).join("")}...${chars.slice(-3).join("")}`,
+      );
+      expectWellFormedUtf8(compact);
+    });
+
+    it("truncates 1000+ char strings cleanly with custom bounds", () => {
+      const longStr = `GSTART${"X".repeat(2000)}END999`;
+      expect(truncateAddress(longStr, 6, 6)).toBe("GSTART...END999");
+      expect(truncateAddressResponsive(longStr, { start: 10, end: 6 })).toBe(
+        "GSTARTXXXX...END999",
+      );
+    });
+  });
+
+  describe("utf8ByteLength & truncateToUtf8ByteLength memo edge cases", () => {
+    const MEMO_MAX_BYTES = 28;
+
+    it.each([
+      ["ASCII punctuation & special chars", "!@#$%^&*()_+-=[]{}|;':\",.<>/?~\\", 31],
+      ["currency and typographic symbols", "€£¥©™•§¶†‡°±×÷€£¥©™", 45],
+      ["control & zero-width characters", "memo\twith\nlines\u200Bzero\u200Dwidth\0extra-text", 41],
+      ["emoji memo", "🚀🌟💎🔥✨🎯🌈⚡🎉🏆", 38],
+      ["ZWJ family emoji", "👨‍👩‍👧‍👦👨‍👩‍👧‍👦", 50],
+      ["regional flag emoji", "🇳🇬🇺🇸🇯🇵🇩🇪🇧🇷", 40],
+      ["Arabic RTL memo", "مرحبا بالعالم في شبكة ستيلار سوروبان", 67],
+      ["Hebrew RTL memo", "שלום עולם מרשת סטלאר סורובאן החדשה", 63],
+      ["mixed LTR/RTL memo with BiDi markers", "\u200FInvoice #42 - فاتورة رقم ٤٢\u200E", 44],
+      ["1500-char ASCII string", "a".repeat(1500), 1500],
+      ["1000-emoji string", "🚀".repeat(1000), 4000],
+      ["1200-char Arabic RTL string", "م".repeat(1200), 2400],
+      ["1600-code-point mixed special/RTL/emoji string", "!@مرحبا🚀".repeat(200), 3200],
+    ])(
+      "measures and truncates %s within the 28-byte memo limit",
+      (_label, input, expectedBytes) => {
+        expect(utf8ByteLength(input)).toBe(expectedBytes);
+
+        const truncated = truncateToUtf8ByteLength(input, MEMO_MAX_BYTES);
+        expect(utf8ByteLength(truncated)).toBeLessThanOrEqual(MEMO_MAX_BYTES);
+        expect(input.startsWith(truncated)).toBe(true);
+        expectWellFormedUtf8(truncated);
+      },
+    );
+
+    it("preserves exact expected output for long ASCII, emoji, and RTL strings", () => {
+      expect(truncateToUtf8ByteLength("a".repeat(1500), 28)).toBe("a".repeat(28));
+      expect(truncateToUtf8ByteLength("🚀".repeat(1000), 28)).toBe("🚀".repeat(7));
+      expect(truncateToUtf8ByteLength("م".repeat(1200), 28)).toBe("م".repeat(14));
+      expect(truncateToUtf8ByteLength("ש".repeat(1200), 28)).toBe("ש".repeat(14));
+    });
+  });
+
+  describe("validateStellarAddress & decodeMuxedAccount edge cases", () => {
+    it.each([
+      ["special characters in G-prefixed string", `G!@#$%^&*()_+-=[]{}|;':",./<>?~\\${"A".repeat(24)}`],
+      ["HTML injection payload", "<script>alert(1)</script>"],
+      ["emoji inside address", `G🚀${"A".repeat(54)}`],
+      ["Arabic RTL text", "مرحبا بالعالم في ستيلار"],
+      ["Hebrew RTL text", "שלום עולם מסטלאר"],
+      ["valid address prefixed with RTL override marker", `\u202E${VALID_ADDRESS}`],
+      ["valid address suffixed with zero-width space", `${VALID_ADDRESS}\u200B`],
+      ["valid address containing newline", `${VALID_ADDRESS.slice(0, 28)}\n${VALID_ADDRESS.slice(28)}`],
+      ["very long G-prefixed string (1500+ chars)", `G${"A".repeat(1500)}`],
+      ["very long M-prefixed string (1500+ chars)", `M${"A".repeat(1500)}`],
+      ["repeated valid address (1120 chars)", VALID_ADDRESS.repeat(20)],
+    ])("safely rejects %s", (_label, input) => {
+      expect(validateStellarAddress(input)).toBe(false);
+      expect(decodeMuxedAccount(input)).toBeNull();
+    });
+  });
+
+  describe("friendlyError, safeFormat, and xlmToStroops edge cases", () => {
+    it.each([
+      ["emoji-only string", "🚀🔥💎"],
+      ["Arabic RTL text", "رصيد غير كافٍ"],
+      ["Hebrew RTL text", "יתרה לא מספיקה"],
+      ["special symbols", "!@#$%^&*()<>?/{}[]"],
+      ["very long non-numeric string (1500 chars)", "x".repeat(1500)],
+    ])("handles %s gracefully in safeFormat, xlmToStroops, and friendlyError", (_label, input) => {
+      expect(safeFormat(input)).toBe("0.00");
+      expect(xlmToStroops(input)).toBeNull();
+      expect(friendlyError(input)).toBe(
+        "Something went wrong while invoking the contract. Please try again.",
+      );
+    });
+
+    it("still classifies known error codes embedded inside very long strings with emoji and RTL text", () => {
+      const longError = `${"🚀مرحبا ".repeat(200)} op_underfunded ${"!@#".repeat(200)}`;
+      expect(longError.length).toBeGreaterThan(1000);
+      expect(friendlyError(longError)).toBe(
+        "Insufficient balance to submit this transaction. Add more XLM and try again.",
+      );
+    });
   });
 });
