@@ -509,12 +509,36 @@ export type TimelineParams = {
 
 let _client: SorokitClient | null = null;
 
+/**
+ * Resolved once `initClient` has been called. Callers that may run before
+ * the client is ready (e.g. code that fires on a slow network before the
+ * app has finished configuring the client) should `await waitForClient()`
+ * instead of calling `getClient()` directly, to avoid racing initialization.
+ */
+let _initResolve: (() => void) | null = null;
+let _initPromise: Promise<void> = new Promise((resolve) => {
+  _initResolve = resolve;
+});
+
 export function initClient(client: SorokitClient): void {
   _client = client;
+  if (_initResolve) {
+    _initResolve();
+    _initResolve = null;
+  }
 }
 
 export function hasClient(): boolean {
   return _client !== null;
+}
+
+/**
+ * Resolves once the client has been initialized via `initClient`. Resolves
+ * immediately if the client is already initialized.
+ */
+export function waitForClient(): Promise<void> {
+  if (_client) return Promise.resolve();
+  return _initPromise;
 }
 
 export function getClient(): SorokitClient {
@@ -523,4 +547,26 @@ export function getClient(): SorokitClient {
       "[sorokit-ui] Client not initialized. Call initClient(createSorokitClient()) first.",
     );
   return _client;
+}
+
+/**
+ * Resolves the initialized client, waiting for `initClient` first if it
+ * hasn't been called yet. Use this instead of `getClient()` for code paths
+ * that may run before the app has finished configuring the client.
+ */
+export async function getClientAsync(): Promise<SorokitClient> {
+  await waitForClient();
+  return getClient();
+}
+
+/**
+ * Test-only: resets the client singleton and its initialization promise.
+ * Not exported from the package entry point.
+ */
+export function __resetClientForTests(): void {
+  _client = null;
+  _initResolve = null;
+  _initPromise = new Promise((resolve) => {
+    _initResolve = resolve;
+  });
 }
