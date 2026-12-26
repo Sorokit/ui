@@ -3,6 +3,8 @@ export interface SeparatorProps {
   label?: string;
   orientation?: "horizontal" | "vertical";
   spacing?: "sm" | "md" | "lg";
+  /** Thickness in pixels. Defaults to 1. */
+  height?: number;
   /**
    * Purely visual separators (no semantic meaning in the layout) should be
    * hidden from the accessibility tree rather than announced as a
@@ -24,6 +26,7 @@ export function Separator({
   label,
   orientation = "horizontal",
   spacing = "md",
+  height = 1,
   decorative = false,
 }: SeparatorProps) {
   // data-orientation mirrors Radix so styling can target either orientation
@@ -47,7 +50,8 @@ export function Separator({
         // flex container even when that container uses align-items:
         // stretch, where an unconstrained h-full alone collapses to 0px
         // (issue #963).
-        className={`w-px h-full self-stretch min-h-full bg-line ${className ?? ""}`}
+        className={`h-full self-stretch min-h-full bg-line ${className ?? ""}`}
+        style={{ width: height }}
       />
     );
   }
@@ -58,9 +62,9 @@ export function Separator({
         {...a11yProps}
         className={`flex items-center gap-3 ${spacingMap[spacing]} ${className ?? ""}`}
       >
-        <div className="flex-1 h-px bg-line" />
+        <div className="flex-1 bg-line" style={{ height }} />
         <span className="text-ink-4 text-[11px] shrink-0">{label}</span>
-        <div className="flex-1 h-px bg-line" />
+        <div className="flex-1 bg-line" style={{ height }} />
       </div>
     );
   }
@@ -68,7 +72,8 @@ export function Separator({
   return (
     <div
       {...a11yProps}
-      className={`h-px bg-line w-full ${spacingMap[spacing]} ${className ?? ""}`}
+      className={`bg-line w-full ${spacingMap[spacing]} ${className ?? ""}`}
+      style={{ height }}
     />
   );
 }

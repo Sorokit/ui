@@ -78,6 +78,39 @@ function RewardBarChart({ data }: { data: DailyReward[] }) {
   const labelStep = axisLabelStep(data.length);
 
   return (
+    <svg
+      role="img"
+      aria-label={`Reward history bar chart — last ${REWARD_HISTORY_DAYS} days`}
+      viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+      className="block w-full h-20 max-w-full overflow-hidden"
+      preserveAspectRatio="none"
+    >
+      <title>Reward history — last {REWARD_HISTORY_DAYS} days</title>
+      {data.map((day, i) => {
+        const dayOffset = (Date.parse(day.date) - today) / MS_PER_DAY;
+        const dateLabel = Number.isFinite(dayOffset)
+          ? `${day.date} (${relativeDayFormatter.format(dayOffset, "day")})`
+          : day.date;
+        const barHeight = Math.max(2, (day.totalXlm / maxVal) * CHART_HEIGHT);
+        const x = i * (barW + BAR_GAP);
+        const y = CHART_HEIGHT - barHeight;
+        return (
+          <g key={day.date}>
+            <rect
+              x={x}
+              y={y}
+              width={barW}
+              height={barHeight}
+              rx={1.5}
+              className="fill-brand opacity-70 hover:opacity-100 transition-opacity"
+            />
+            <title>
+              {dateLabel}: {day.totalXlm.toFixed(4)} XLM
+            </title>
+          </g>
+        );
+      })}
+    </svg>
     <>
       <svg
         role="img"

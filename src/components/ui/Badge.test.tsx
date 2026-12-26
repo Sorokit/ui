@@ -35,6 +35,23 @@ describe("Badge", () => {
     expect(dot).toBeInTheDocument();
   });
 
+  it("animates the live dot only when motion is allowed", () => {
+    const { container } = render(
+      <Badge dot live>
+        Live
+      </Badge>,
+    );
+    const dot = container.querySelector('[aria-hidden="true"]');
+    expect(dot).toHaveClass("motion-safe:animate-pulse");
+  });
+
+  it("keeps a non-live dot visible without pulse animation", () => {
+    const { container } = render(<Badge dot>Idle</Badge>);
+    const dot = container.querySelector('[aria-hidden="true"]');
+    expect(dot).toBeInTheDocument();
+    expect(dot).not.toHaveClass("motion-safe:animate-pulse");
+  });
+
   it("applies smaller font and padding for size sm", () => {
     const { container } = render(<Badge size="sm">Small</Badge>);
     const badge = container.firstChild as HTMLElement;

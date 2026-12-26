@@ -52,6 +52,9 @@ describe("MultiSigTransactionBuilder", () => {
     fireEvent.change(screen.getByLabelText(/signer 1 address/i), { target: { value: "GABC" } });
     fireEvent.click(screen.getByRole("button", { name: /next/i }));
 
+    fireEvent.change(screen.getByRole("textbox", { name: "Transaction XDR" }), {
+      target: { value: "AAAAAgAAAAA=" },
+    });
     // Move to step 2 (signatures)
     fireEvent.click(screen.getByRole("button", { name: /next/i }));
 
@@ -120,6 +123,38 @@ describe("MultiSigTransactionBuilder", () => {
     );
     expect(duplicateWarnings).toHaveLength(0);
     consoleSpy.mockRestore();
+  });
+
+  it("blocks invalid XDR before decode and shows an actionable error", () => {
+    render(<MultiSigTransactionBuilder />);
+
+    fireEvent.change(screen.getByLabelText(/signer 1 address/i), {
+      target: { value: "GABC" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /next/i }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Transaction XDR" }), {
+      target: { value: "not-base64!!!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /next/i }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Invalid base64");
+    expect(screen.getAllByText(/build transaction/i).length).toBeGreaterThan(0);
+  });
+
+  it("accepts valid base64 XDR and advances", () => {
+    render(<MultiSigTransactionBuilder />);
+
+    fireEvent.change(screen.getByLabelText(/signer 1 address/i), {
+      target: { value: "GABC" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /next/i }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Transaction XDR" }), {
+      target: { value: "AAAAAgAAAAA=" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /next/i }));
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getAllByText(/collect signatures/i).length).toBeGreaterThan(0);
   });
 
   it("does not redefine window.localStorage when saving", () => {

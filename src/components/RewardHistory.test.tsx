@@ -53,6 +53,21 @@ describe("RewardHistory — rendering", () => {
     ).toBeInTheDocument();
   });
 
+  it("uses a responsive SVG viewport to avoid mobile overflow", () => {
+    render(
+      <RewardHistory
+        dailyRewards={DAILY}
+        events={ALL_EVENTS}
+        validators={MOCK_VALIDATORS}
+      />,
+    );
+    const chart = screen.getByRole("img", { name: /reward history bar chart/i });
+    expect(chart).toHaveAttribute("viewBox", "0 0 560 80");
+    expect(chart).toHaveAttribute("preserveAspectRatio", "none");
+    expect(chart.getAttribute("class")).toContain("w-full");
+    expect(chart.getAttribute("class")).toContain("max-w-full");
+  });
+
   it("renders the total XLM earned", () => {
     render(
       <RewardHistory

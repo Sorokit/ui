@@ -153,6 +153,24 @@ function validateThreshold(signers: Signer[], threshold: number) {
   return { totalWeight, valid };
 }
 
+function validateXdr(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return "XDR is required";
+  if (!/^[A-Za-z0-9+/=\s]+$/.test(trimmed)) return "Invalid base64";
+  const compact = trimmed.replace(/\s+/g, "");
+  if (compact.length % 4 !== 0) return "Invalid base64";
+
+  try {
+    const binary = atob(compact);
+    if (binary.length === 0) return "XDR is empty";
+    // Stellar XDR is padded to 4-byte boundaries.
+    if (binary.length % 4 !== 0) return "Invalid XDR length";
+    return null;
+  } catch {
+    return "Invalid base64";
+  }
+}
+
 /** Indices of signers whose trimmed, non-empty address repeats an earlier
  *  signer's address. A signer with a blank address is not yet a duplicate of
  *  anything, so empty values are excluded. */
@@ -182,6 +200,7 @@ export function MultiSigTransactionBuilder() {
   const [notes, setNotes] = useState("");
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [loadedMessage, setLoadedMessage] = useState<string | null>(null);
+  const [xdrError, setXdrError] = useState<string | null>(null);
   const { success: showSuccessToast, warning: showWarningToast } = useToast();
 
   const { totalWeight, valid } = useMemo(() => validateThreshold(signers, threshold), [signers, threshold]);
@@ -244,6 +263,7 @@ export function MultiSigTransactionBuilder() {
         setXdr("<tx:xdr:placeholder>");
         setStatus("Draft");
         setNotes("");
+        setXdrError(null);
         setStep(0);
         setLoadedMessage("Saved state was corrupt or invalid and has been reset");
         showWarningToast("Saved state was corrupt or invalid and has been reset");
@@ -251,7 +271,9 @@ export function MultiSigTransactionBuilder() {
       }
       setSigners(migrated.signers ?? [createSigner()]);
       setThreshold(migrated.threshold ?? 1);
-      setXdr(migrated.xdr ?? "<tx:xdr:placeholder>");
+      const nextXdr = migrated.xdr ?? "<tx:xdr:placeholder>";
+      setXdr(nextXdr);
+      setXdrError(validateXdr(nextXdr));
       setStatus(migrated.status ?? "Draft");
       setNotes(migrated.notes ?? "");
       setStep(1);
@@ -263,6 +285,7 @@ export function MultiSigTransactionBuilder() {
       setXdr("<tx:xdr:placeholder>");
       setStatus("Draft");
       setNotes("");
+      setXdrError(null);
       setStep(0);
       setLoadedMessage("Saved state was corrupt or invalid and has been reset");
       showWarningToast("Saved state was corrupt or invalid and has been reset");
@@ -270,6 +293,11 @@ export function MultiSigTransactionBuilder() {
   }
 
   function nextStep() {
+    if (step === 1) {
+      const error = validateXdr(xdr);
+      setXdrError(error);
+      if (error) return;
+    }
     if (step < 3) setStep((current) => (current + 1) as Step);
   }
 
@@ -353,7 +381,28 @@ export function MultiSigTransactionBuilder() {
             <div className="rounded-lg border border-line bg-surface-2 p-4">
               <h4 className="text-[13px] font-semibold text-ink">Build transaction</h4>
               <p className="mt-1 text-[12px] text-ink-3">Compose an XDR payload for the selected signers and threshold.</p>
-              <textarea id="multisig-xdr" rows={8} value={xdr} onChange={(event) => setXdr(event.target.value)} className="mt-3 w-full rounded-lg border border-line bg-surface px-4 py-3 text-[13px] font-mono text-ink" />
+              <textarea
+                id="multisig-xdr"
+                aria-label="Transaction XDR"
+                rows={8}
+                value={xdr}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setXdr(next);
+                  if (xdrError) setXdrError(validateXdr(next));
+                }}
+                className={cn(
+                  "mt-3 w-full rounded-lg border bg-surface px-4 py-3 text-[13px] font-mono text-ink",
+                  xdrError ? "border-red" : "border-line",
+                )}
+                aria-invalid={xdrError ? true : undefined}
+                aria-describedby={xdrError ? "multisig-xdr-error" : undefined}
+              />
+              {xdrError ? (
+                <p id="multisig-xdr-error" className="mt-2 text-[12px] text-red" role="alert">
+                  {xdrError}
+                </p>
+              ) : null}
             </div>
             <div className="rounded-lg border border-line bg-surface-2 p-4">
               <label className="text-[12px] font-medium text-ink-2" htmlFor="multisig-status">Status</label>
