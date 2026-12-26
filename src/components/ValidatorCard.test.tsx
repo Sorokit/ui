@@ -129,6 +129,23 @@ describe("ValidatorCard — rendering", () => {
   });
 });
 
+// ─── APY recalculation ────────────────────────────────────────────────────────
+
+describe("ValidatorCard — APY recalculation", () => {
+  it("updates APY when the validator prop changes", () => {
+    const { rerender } = render(<ValidatorCard validator={ALPHA} />);
+    expect(screen.getByText("8.4%")).toBeInTheDocument();
+
+    rerender(<ValidatorCard validator={{ ...ALPHA, apyPct: 12.5 }} />);
+    expect(screen.getByText("12.5%")).toBeInTheDocument();
+    expect(screen.queryByText("8.4%")).not.toBeInTheDocument();
+
+    // A nominal APR replaces the quoted APY, compounded daily.
+    rerender(<ValidatorCard validator={{ ...ALPHA, aprPct: 10 }} />);
+    expect(screen.getByText("10.5%")).toBeInTheDocument();
+  });
+});
+
 // ─── Interactions ─────────────────────────────────────────────────────────────
 
 describe("ValidatorCard — interactions", () => {

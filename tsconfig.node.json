@@ -2,7 +2,7 @@
   "compilerOptions": {
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo",
     "target": "es2023",
-    "lib": ["ES2023"],
+    "lib": ["ES2023", "DOM"],
     "module": "esnext",
     "types": ["node"],
     "skipLibCheck": true,
@@ -23,6 +23,7 @@
   "include": [
     "vite.config.ts",
     "vite.lib.config.ts",
+    "vite.app.config.ts",
     "playwright.config.ts",
     "playwright.visual.config.ts",
     "e2e/**/*.ts"

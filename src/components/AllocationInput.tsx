@@ -235,11 +235,6 @@ export function AllocationInput({
           const color = SLICE_COLORS[i % SLICE_COLORS.length];
           const pasteError = pasteErrors[asset.assetCode];
           const pasteErrorId = `allocation-paste-error-${asset.assetCode}`;
-          const describedBy = pasteError
-            ? pasteErrorId
-            : isInvalid
-              ? totalErrorId
-              : undefined;
 
           return (
             <div key={asset.assetCode}>
@@ -296,10 +291,9 @@ export function AllocationInput({
                   disabled={disabled}
                   aria-label={`Target allocation for ${asset.assetCode}`}
                   aria-invalid={pasteError ? true : isInvalid || undefined}
-                  aria-describedby={describedBy}
-                  aria-invalid={isInvalid || undefined}
                   aria-describedby={
                     [
+                      pasteError ? pasteErrorId : null,
                       isInvalid ? totalErrorId : null,
                       decimalPlaces(draft[asset.assetCode] ?? "") > MAX_ALLOCATION_DECIMALS
                         ? precisionErrorId

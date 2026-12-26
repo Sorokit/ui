@@ -2,9 +2,9 @@
   "ci": {
     "collect": {
       "url": ["http://127.0.0.1:4173/"],
-      "startServerCommand": "npx vite --host 127.0.0.1 --port 4173 --strictPort",
+      "startServerCommand": "npm run build:app && npm run preview:app",
       "startServerReadyPattern": "4173",
-      "startServerReadyTimeout": 30000,
+      "startServerReadyTimeout": 120000,
       "numberOfRuns": 3,
       "settings": {
         "preset": "desktop",
