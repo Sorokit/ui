@@ -14,10 +14,18 @@ export interface TooltipProps {
   delayDuration?: number;
   /** Extra classes for the tooltip surface. */
   className?: string;
+  /** Whether Radix Popper flips/shifts the tooltip to stay inside the viewport. Defaults to true. */
+  avoidCollisions?: boolean;
+  /** Minimum distance in px between the tooltip and viewport edges. Defaults to 8. */
+  collisionPadding?: number | Partial<Record<"top" | "right" | "bottom" | "left", number>>;
   /** Controlled open state. Omit for the default hover/focus behaviour. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
+
+const MOBILE_BREAKPOINT = 640;
+const DEFAULT_MAX_WIDTH = 260;
+const VIEWPORT_PADDING = 16;
 
 /**
  * Tooltip — shared wrapper over Radix Tooltip.
@@ -38,12 +46,24 @@ export function Tooltip({
   align = "center",
   delayDuration = 200,
   className,
+  avoidCollisions = true,
+  collisionPadding = 8,
   open,
   onOpenChange,
 }: TooltipProps) {
   const isControlled = open !== undefined;
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const isOpen = isControlled ? open : uncontrolledOpen;
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1024,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
 
   const handleOpenChange = useCallback(
     (next: boolean) => {
@@ -68,15 +88,30 @@ export function Tooltip({
     return children;
   }
 
+  const isMobileViewport = viewportWidth < MOBILE_BREAKPOINT;
+  const effectiveSide =
+    isMobileViewport && (side === "left" || side === "right") ? "top" : side;
+  const constrainedMaxWidth = Math.max(
+    120,
+    Math.min(DEFAULT_MAX_WIDTH, viewportWidth - VIEWPORT_PADDING),
+  );
+
   return (
     <TooltipPrimitive.Provider delayDuration={delayDuration}>
       <TooltipPrimitive.Root open={isOpen} onOpenChange={handleOpenChange}>
         <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
         <TooltipPrimitive.Portal>
           <TooltipPrimitive.Content
-            side={side}
+            side={effectiveSide}
             align={align}
             sideOffset={6}
+            avoidCollisions={avoidCollisions}
+            collisionPadding={collisionPadding}
+            sticky="partial"
+            style={{ maxWidth: `${constrainedMaxWidth}px` }}
+            className={cn(
+              "z-[9999] max-w-[min(260px,calc(100vw-16px),var(--radix-tooltip-content-available-width,260px))] rounded-lg border border-line bg-surface-2 px-2.5 py-1.5",
+              "text-[11px] leading-relaxed text-ink shadow-lg break-words [overflow-wrap:anywhere]",
             collisionPadding={8}
             className={cn(
               "z-[9999] w-max max-w-[260px] max-w-[min(260px,calc(100vw-16px))] rounded-lg border border-line bg-surface-2 px-2.5 py-1.5",
