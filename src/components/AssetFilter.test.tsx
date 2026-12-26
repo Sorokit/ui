@@ -507,5 +507,24 @@ describe("AssetFilter", () => {
       expect.objectContaining({ asset: "XLM" }),
     );
   });
+
+  it("keeps the sort dropdown open after rapid repeated clicks (#1270)", () => {
+    renderComponent();
+    const toggle = screen.getByRole("button", { name: /sort:/i });
+
+    // An odd number of back-to-back clicks must leave the dropdown open.
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(screen.getByText("Popularity")).toBeInTheDocument();
+
+    // A mousedown on the toggle is not treated as an outside click...
+    fireEvent.mouseDown(toggle);
+    expect(screen.getByText("Popularity")).toBeInTheDocument();
+
+    // ...while one elsewhere still closes the dropdown.
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByText("Popularity")).not.toBeInTheDocument();
+  });
 });
 

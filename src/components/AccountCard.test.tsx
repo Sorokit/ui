@@ -72,6 +72,29 @@ describe("AccountCard", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("keeps account details mounted while loading toggles across re-renders (#1271)", () => {
+    const account = { sequence: "123456", subentryCount: 2 };
+    const setLoading = (isLoadingAccount: boolean) =>
+      vi.mocked(useSorokit).mockReturnValue({
+        address: "GABC",
+        account,
+        isLoadingAccount,
+      } as unknown as ReturnType<typeof useSorokit>);
+
+    setLoading(false);
+    const { container, rerender } = render(<AccountCard />);
+    const sequence = screen.getByText("123456");
+
+    for (const isLoading of [true, false, true, false]) {
+      setLoading(isLoading);
+      rerender(<AccountCard />);
+
+      // Same DOM node: the details were never swapped out for the skeleton.
+      expect(screen.getByText("123456")).toBe(sequence);
+      expect(container.querySelector(".animate-pulse")).not.toBeInTheDocument();
+    }
+  });
+
   // ── Reserve indicator (#178) ────────────────────────────────────────────
   it("displays the XLM reserve impact as subentryCount * 0.5 XLM", () => {
     vi.mocked(useSorokit).mockReturnValue({
