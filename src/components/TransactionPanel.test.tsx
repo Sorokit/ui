@@ -1528,6 +1528,10 @@ describe("TransactionPanel", () => {
 
       // Transaction state reset: submit button is back and no longer in Submitting... state
       expect(screen.queryByText("Submitting…")).not.toBeInTheDocument();
+      await act(async () => {
+        resolveSubmit!({ data: { hash: "late-hash" }, error: null });
+      });
+      expect(screen.queryByText("late-hash")).not.toBeInTheDocument();
       resolveSubmit!({ data: { hash: "late-hash" }, error: null });
     });
   });
@@ -1726,6 +1730,23 @@ describe("TransactionPanel", () => {
       expect(scheduled[0].txHash).toBe("sched-hash-1");
     });
   });
+
+  it("shows saved payment favorites on focus and supports removing them", () => {
+    const destination = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+    localStorage.setItem("sorokit.favorite-recipients", JSON.stringify([destination]));
+    try {
+      render(<TransactionPanel />);
+      const field = screen.getByLabelText("Destination Address");
+      fireEvent.focus(field);
+      fireEvent.click(screen.getByRole("button", { name: destination }));
+      expect(field).toHaveValue(destination);
+      fireEvent.focus(field);
+      fireEvent.click(screen.getByRole("button", { name: `Remove favorite ${destination}` }));
+      expect(localStorage.getItem("sorokit.favorite-recipients")).toBe("[]");
+    } finally {
+      localStorage.removeItem("sorokit.favorite-recipients");
+    }
+  });
 });
 
 // ─── Issue #1255: low balance warning ─────────────────────────────────────────
@@ -1910,5 +1931,56 @@ describe("TransactionPanel — low balance warning (#1255)", () => {
 
     typeAmount("10");
     expect(screen.queryByTestId("low-balance-warning")).not.toBeInTheDocument();
+  });
+
+  describe("memo UTF-8 validation (#1215)", () => {
+    it("rejects an invalid UTF-8 text memo inline and blocks submit", () => {
+      const mockSubmit = vi
+        .fn()
+        .mockResolvedValue({ data: { hash: "h1", ledger: 1 }, error: null });
+      mockGetClient(mockSubmit);
+      render(<TransactionPanel />);
+
+      fireEvent.change(screen.getByLabelText("Destination Address"), {
+        target: { value: VALID_DEST },
+      });
+      fireEvent.change(screen.getByLabelText("Amount (XLM)"), {
+        target: { value: "10" },
+      });
+      // A lone surrogate cannot be encoded as valid UTF-8 (as when a pasted
+      // invalid byte sequence is decoded by the browser).
+      fireEvent.change(screen.getByLabelText("Memo (optional)"), {
+        target: { value: "bad\uD800memo" },
+      });
+
+      expect(
+        screen.getByText(/memo contains invalid utf-8 characters/i),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("submit-transaction")).toBeDisabled();
+      const form = document.querySelector("form");
+      expect(form).not.toBeNull();
+      fireEvent.submit(form!);
+      expect(mockSubmit).not.toHaveBeenCalled();
+    });
+
+    it("accepts valid emoji and non-ASCII text memos", () => {
+      mockGetClient(vi.fn());
+      render(<TransactionPanel />);
+
+      fireEvent.change(screen.getByLabelText("Destination Address"), {
+        target: { value: VALID_DEST },
+      });
+      fireEvent.change(screen.getByLabelText("Amount (XLM)"), {
+        target: { value: "10" },
+      });
+      fireEvent.change(screen.getByLabelText("Memo (optional)"), {
+        target: { value: "Hello 🩺🎉 é" },
+      });
+
+      expect(
+        screen.queryByText(/memo contains invalid utf-8 characters/i),
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId("submit-transaction")).toBeEnabled();
+    });
   });
 });

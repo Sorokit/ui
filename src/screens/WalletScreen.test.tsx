@@ -272,8 +272,8 @@ describe("WalletScreen", () => {
       const addressElements = document.querySelectorAll("[data-address]");
       expect(addressElements.length).toBeGreaterThanOrEqual(1);
 
-      // Header should show truncated address using AddressDisplay default start=8, end=6
-      expect(screen.getByText("GBRPYHIL...456789")).toBeInTheDocument();
+      // Header should show truncated address using AddressDisplay default start=8, end=8 on wide viewports
+      expect(screen.getByText("GBRPYHIL...23456789")).toBeInTheDocument();
 
       // Copy button is present
       const copyButtons = screen.getAllByRole("button", { name: /copy address/i });

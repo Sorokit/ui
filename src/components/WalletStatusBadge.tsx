@@ -66,6 +66,8 @@ export function WalletStatusBadge({
     isConnecting,
     network,
     isSwitchingNetwork,
+    balances,
+    isLoadingAccount,
   } = useSorokit();
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -127,6 +129,16 @@ export function WalletStatusBadge({
     ? STATUS_STYLES[effectiveNetworkStatus]
     : null;
 
+  // A connected wallet with no XLM cannot pay fees, so say so instead of
+  // showing a plain healthy state. Not flagged while the account is loading.
+  const nativeBalance = Array.isArray(balances)
+    ? balances.find((b) => b.asset === "XLM")
+    : undefined;
+  const hasNoFunds =
+    Array.isArray(balances) &&
+    !isLoadingAccount &&
+    (!nativeBalance || !(parseFloat(nativeBalance.balance) > 0));
+
   const handleClick = async () => {
     onOpen?.();
     try {
@@ -155,7 +167,7 @@ export function WalletStatusBadge({
           "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand",
           className,
         )}
-        aria-label={`Wallet connected: ${walletName ?? "Unknown"}, ${address}.${networkLabel} Click to copy address${onOpen ? " and manage wallet" : ""}.`}
+        aria-label={`Wallet connected: ${walletName ?? "Unknown"}, ${address}.${networkLabel}${hasNoFunds ? " No funds." : ""} Click to copy address${onOpen ? " and manage wallet" : ""}.`}
       >
         <span
           aria-hidden="true"
@@ -174,6 +186,15 @@ export function WalletStatusBadge({
             className={cn("text-[11px] font-medium", networkStatus.text)}
           >
             {networkStatus.label}
+          </span>
+        )}
+        {hasNoFunds && (
+          <span
+            aria-hidden="true"
+            data-testid="wallet-no-funds"
+            className="text-[11px] font-medium text-warning"
+          >
+            Connected • No Funds
           </span>
         )}
         {copied ? (

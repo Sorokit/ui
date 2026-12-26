@@ -1,5 +1,6 @@
 import {
   AlertCircleIcon,
+  CheckmarkCircle01Icon,
   Copy01Icon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
@@ -34,6 +35,7 @@ interface TrackedTransaction {
 
 interface TransactionStatusTrackerProps {
   hash?: string;
+  amount?: string;
   hashes?: string[];
   pollIntervalMs?: number;
   className?: string;
@@ -117,6 +119,36 @@ function formatTimestamp(value: string | null): string {
     dateStyle: "medium",
     timeStyle: "short",
   });
+}
+
+function printReceipt(entry: TrackedTransaction, amount?: string): boolean {
+  const receipt = window.open("", "_blank");
+  if (!receipt) return false;
+  receipt.opener = null;
+  const doc = receipt.document;
+  doc.title = "Transaction receipt";
+  const style = doc.createElement("style");
+  style.textContent = "body{font:14pt system-ui;margin:2rem;color:#111} dd{overflow-wrap:anywhere;margin:0 0 1em} dt{font-weight:bold}";
+  doc.head.append(style);
+  const title = doc.createElement("h1");
+  title.textContent = "Transaction receipt";
+  const details = doc.createElement("dl");
+  const rows = [
+    ["Transaction hash", entry.hash],
+    ["Status", "Confirmed"],
+    ["Confirmed at", formatTimestamp(entry.confirmedAt)],
+    ...(amount ? [["Amount", amount]] : []),
+  ];
+  for (const [label, value] of rows) {
+    const term = doc.createElement("dt");
+    const description = doc.createElement("dd");
+    term.textContent = label;
+    description.textContent = value;
+    details.append(term, description);
+  }
+  doc.body.replaceChildren(title, details);
+  receipt.print();
+  return true;
 }
 
 function getStatusLabel(status: TrackerStatus): string {
@@ -208,6 +240,7 @@ function createTrackedTransaction(hash: string): TrackedTransaction {
 export function TransactionStatusTracker({
   hash,
   hashes = [],
+  amount,
   pollIntervalMs = 2000,
   className,
 }: TransactionStatusTrackerProps) {
@@ -222,6 +255,7 @@ export function TransactionStatusTracker({
   const trackedRef = useRef(tracked);
   const txIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [inputValue, setInputValue] = useState("");
+  const [printFailure, setPrintFailure] = useState<string>();
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
 
   useEffect(() => {
@@ -455,6 +489,7 @@ export function TransactionStatusTracker({
                         <Badge variant={getStatusTone(entry.status)}>
                           {statusLabel}
                         </Badge>
+                        {entry.status === "confirmed" && <SuccessCheck />}
                         <div
                           className="text-[12px] text-ink-3"
                           data-testid={`tracker-estimated-time-${entry.hash}`}
@@ -476,6 +511,14 @@ export function TransactionStatusTracker({
                     </div>
                     <div className="flex items-center gap-2">
                       <button
+                        onClick={() => printReceiptFrame(entry, network)}
+                        className="rounded-md border border-line bg-surface px-2.5 py-1.5 text-[11px] text-ink-3 transition-colors hover:bg-surface-2"
+                        aria-label={`Print receipt for transaction ${entry.hash}`}
+                        title="Print receipt"
+                      >
+                        Print
+                      </button>
+                      <button
                         onClick={() => void handleCopy(entry.hash)}
                         className="rounded-md border border-line bg-surface px-2.5 py-1.5 text-[11px] text-ink-3 transition-colors hover:bg-surface-2"
                         aria-label={`Copy transaction hash ${entry.hash}`}
@@ -490,6 +533,12 @@ export function TransactionStatusTracker({
                           {copiedHash === entry.hash ? "Copied" : "Copy"}
                         </span>
                       </button>
+                      {entry.status === "confirmed" && (
+                        <Button type="button" size="sm" onClick={() => setPrintFailure(printReceipt(entry, amount) ? undefined : entry.hash)}>
+                          Print receipt
+                        </Button>
+                      )}
+                      {printFailure === entry.hash && <span role="status">Allow pop-ups to print the receipt.</span>}
                       {explorerUrl && (
                         <a
                           href={explorerUrl}
@@ -577,6 +626,89 @@ export function TransactionStatusTracker({
         )}
       </div>
     </div>
+  );
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Prints a plain receipt for one tracked transaction. The receipt is written
+ * into a hidden, sandboxed iframe (no scripts) so only the receipt is printed,
+ * and every value is escaped.
+ */
+function printReceiptFrame(entry: TrackedTransaction, network: NetworkInfo | null) {
+  const rows: Array<[string, string | null]> = [
+    ["Transaction hash", entry.hash],
+    ["Status", getStatusLabel(entry.status)],
+    ["Network", network?.name ?? null],
+    ["Submitted", entry.submittedAt ? formatTimestamp(entry.submittedAt) : null],
+    [
+      entry.status === "confirmed" ? "Confirmed" : "Last checked",
+      formatTimestamp(entry.status === "confirmed" ? entry.confirmedAt : entry.lastCheckedAt),
+    ],
+    ["Error", entry.error],
+    ["Block explorer", explorerTxUrl(network, entry.hash)],
+  ];
+  const body = rows
+    .filter((row): row is [string, string] => !!row[1] && row[1] !== "\u2014")
+    .map(([label, value]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`)
+    .join("");
+  const html =
+    "<!doctype html><html><head><meta charset=\"utf-8\"><title>Transaction receipt</title>" +
+    "<style>body{font-family:system-ui,sans-serif;margin:32px;color:#000}h1{font-size:20px}" +
+    "table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:8px 0;" +
+    "border-bottom:1px solid #ccc;font-size:14px;vertical-align:top}th{width:30%}" +
+    "td{word-break:break-all}</style></head><body><h1>Transaction receipt</h1>" +
+    `<table>${body}</table></body></html>`;
+
+  const frame = document.createElement("iframe");
+  frame.setAttribute("aria-hidden", "true");
+  frame.setAttribute("sandbox", "allow-same-origin allow-modals");
+  frame.style.cssText = "position:fixed;width:0;height:0;border:0;";
+  frame.onload = () => {
+    const win = frame.contentWindow;
+    if (!win) return;
+    win.addEventListener("afterprint", () => frame.remove());
+    win.focus();
+    win.print();
+  };
+  frame.srcdoc = html;
+  document.body.appendChild(frame);
+}
+
+/**
+ * Checkmark shown on a confirmed transaction. The ring pings once, for about two
+ * seconds, and only when the user has not asked for reduced motion.
+ */
+function SuccessCheck() {
+  const [playing, setPlaying] = useState(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPlaying(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <span
+      aria-hidden="true"
+      data-testid="success-animation"
+      className="relative inline-flex h-5 w-5 items-center justify-center text-green"
+    >
+      {playing && (
+        <span className="absolute inset-0 rounded-full bg-green opacity-30 motion-safe:animate-ping" />
+      )}
+      <HugeiconsIcon
+        icon={CheckmarkCircle01Icon}
+        size={16}
+        color="currentColor"
+        strokeWidth={1.5}
+      />
+    </span>
   );
 }
 

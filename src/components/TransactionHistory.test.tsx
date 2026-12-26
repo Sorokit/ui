@@ -1236,4 +1236,65 @@ describe("TransactionHistory", () => {
     expect(getHistory).toHaveBeenCalledTimes(2);
     expect(getHistory).toHaveBeenLastCalledWith(ADDRESS, 1, PAGE_SIZE);
   });
+
+  describe("empty state (#1048)", () => {
+    it("shows a clear empty state when getHistory returns an empty array and hides it once transactions load", async () => {
+      const tx = makeTx(1);
+      const getHistory = vi
+        .fn()
+        .mockResolvedValueOnce({ data: [], error: null, total: 0 })
+        .mockResolvedValueOnce({ data: [tx], error: null, total: 1 });
+      mockClient.transaction.getHistory = getHistory;
+
+      render(<TransactionHistory />);
+      act(() => { vi.advanceTimersByTime(0); });
+
+      const emptyState = await screen.findByTestId("transaction-history-empty");
+      expect(emptyState).toHaveAttribute("role", "status");
+      expect(screen.getByText("No transactions yet")).toBeInTheDocument();
+      expect(screen.getByText(/no transactions found for this account/i)).toBeInTheDocument();
+
+      act(() => {
+        window.dispatchEvent(new CustomEvent("sorokit:transaction-submitted"));
+      });
+      act(() => { vi.advanceTimersByTime(0); });
+
+      await waitFor(() => {
+        expect(screen.queryByTestId("transaction-history-empty")).not.toBeInTheDocument();
+        expect(screen.getByText(/Ledger 1001/)).toBeInTheDocument();
+      });
+    });
+
+    it("shows a 'No transactions found' empty state when filters exclude all rows and resets cleanly", async () => {
+      const successfulTx = makeTx(2);
+      mockGetHistory([successfulTx], 1);
+
+      render(<TransactionHistory />);
+      act(() => { vi.advanceTimersByTime(0); });
+      await waitFor(() => screen.getByText(/Ledger 1002/));
+
+      // Filter to Failed -> zero matches should show explicit empty state, not a blank area
+      fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+      const filteredEmpty = screen.getByTestId("transaction-history-filtered-empty");
+      expect(filteredEmpty).toHaveAttribute("role", "status");
+      expect(screen.getByText("No transactions found")).toBeInTheDocument();
+
+      // Resetting filters restores the transaction list and removes the empty state
+      fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+      expect(screen.queryByTestId("transaction-history-filtered-empty")).not.toBeInTheDocument();
+      expect(screen.getByText(/Ledger 1002/)).toBeInTheDocument();
+    });
+
+    it("mentions the selected date range when startDate/endDate yield no transactions", async () => {
+      mockGetHistory([], 0);
+      render(<TransactionHistory startDate="2025-01-01" endDate="2025-01-31" />);
+      act(() => { vi.advanceTimersByTime(0); });
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/no transactions found in the selected date range/i),
+        ).toBeInTheDocument();
+      });
+    });
+  });
 });

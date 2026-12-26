@@ -68,6 +68,59 @@ describe("AllocationInput", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/exceeds 100%/i);
   });
 
+  describe("pasted values (issue #1274)", () => {
+    it("validates and accepts a valid pasted allocation", () => {
+      const onChange = vi.fn();
+      // Totals start at 100% so the row is not flagged for an invalid total.
+      render(
+        <AllocationInput
+          assets={ASSETS}
+          targets={{ XLM: 50, USDC: 50 }}
+          onChange={onChange}
+        />,
+      );
+
+      const input = screen.getByLabelText("Target allocation for XLM");
+      fireEvent.paste(input, {
+        clipboardData: { getData: () => "42.5" },
+      });
+
+      expect(onChange).toHaveBeenCalledWith({ XLM: 42.5, USDC: 50 });
+      expect(input).not.toHaveAttribute("aria-invalid");
+    });
+
+    it("shows an error and does not update for invalid pasted text", () => {
+      const onChange = vi.fn();
+      render(
+        <AllocationInput assets={ASSETS} targets={{ XLM: 50 }} onChange={onChange} />,
+      );
+
+      const input = screen.getByLabelText("Target allocation for XLM");
+      fireEvent.paste(input, {
+        clipboardData: { getData: () => "not-a-number" },
+      });
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByRole("alert")).toHaveTextContent("Enter a number between 0 and 100.");
+    });
+
+    it("rejects pasted allocations outside 0-100", () => {
+      const onChange = vi.fn();
+      render(
+        <AllocationInput assets={ASSETS} targets={{ XLM: 50 }} onChange={onChange} />,
+      );
+
+      const input = screen.getByLabelText("Target allocation for XLM");
+      fireEvent.paste(input, {
+        clipboardData: { getData: () => "150" },
+      });
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(input).toHaveAttribute("aria-invalid", "true");
+    });
+  });
+
   // ─── Issue #740 acceptance criteria ─────────────────────────────────────────
   // Note: AllocationInput is a multi-asset percentage editor keyed by asset
   // code (not a single number field). These cases exercise the per-asset

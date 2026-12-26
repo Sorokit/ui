@@ -3,6 +3,7 @@ import {
   type ComponentPropsWithRef,
   type ElementType,
   forwardRef,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
 } from "react";
@@ -31,20 +32,56 @@ interface BaseProps {
   children?: ReactNode;
 }
 
-export const Card = forwardRef<HTMLElement, BaseProps & { as?: ElementType }>(
-  function Card({ as, className, children, ...props }, ref) {
+interface CardOwnProps extends BaseProps {
+  /** Dims the card and blocks its click handlers when the card itself is used as an interactive element. */
+  disabled?: boolean;
+  onClick?: (e: MouseEvent<HTMLElement>) => void;
+  onClickCapture?: (e: MouseEvent<HTMLElement>) => void;
+}
+
+export const Card = forwardRef<HTMLElement, CardOwnProps & { as?: ElementType }>(
+  function Card({ as, className, children, disabled, onClick, onClickCapture, ...props }, ref) {
     const Component = (as ?? "div") as ElementType;
+
+    // Runs in the capture phase so a disabled card blocks its onClick (and any
+    // click handler a consumer attaches) even though "disabled" isn't a real
+    // attribute on non-form elements like <div>.
+    const handleClickCapture = (e: MouseEvent<HTMLElement>) => {
+      if (disabled) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      onClickCapture?.(e);
+    };
+
+    const handleClick = (e: MouseEvent<HTMLElement>) => {
+      if (disabled) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      onClick?.(e);
+    };
+
     return (
       <Component
         ref={ref}
-        className={cn("rounded-xl border border-line bg-surface", className)}
+        aria-disabled={disabled || undefined}
+        onClick={handleClick}
+        onClickCapture={handleClickCapture}
+        className={cn(
+          "rounded-xl border border-line bg-surface",
+          disabled && "opacity-40 pointer-events-none cursor-not-allowed",
+          className,
+        )}
         {...props}
       >
         {children}
       </Component>
     );
   },
-) as PolymorphicComponent<"div", BaseProps>;
+) as PolymorphicComponent<"div", CardOwnProps>;
 Card.displayName = "Card";
 
 export const CardHeader = forwardRef<HTMLElement, BaseProps & { as?: ElementType }>(

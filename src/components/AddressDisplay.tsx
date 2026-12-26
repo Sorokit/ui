@@ -92,8 +92,8 @@ function copyViaExecCommand(text: string): boolean {
 
 export function AddressDisplay({
   address,
-  start = 8,
-  end = 6,
+  start,
+  end,
   showFull = false,
   className,
   label,
@@ -107,7 +107,16 @@ export function AddressDisplay({
 }: AddressDisplayProps) {
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    function handleResize() {
+      setViewportWidth(window.innerWidth);
+    }
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
 
   function clearResetTimer() {
     if (resetTimerRef.current !== null) {
@@ -167,11 +176,20 @@ export function AddressDisplay({
     }
   }
 
-  const display = masked
-    ? `${address.slice(0, 4)}···${address.slice(-4)}`
-    : showFull
-      ? address
-      : truncateAddress(address, start, end);
+  let display: string;
+  if (masked) {
+    display = `${address.slice(0, 4)}···${address.slice(-4)}`;
+  } else if (showFull) {
+    display = address;
+  } else if (start !== undefined || end !== undefined) {
+    display = truncateAddress(address, start ?? 8, end ?? 8);
+  } else if (viewportWidth < 640) {
+    display = truncateAddress(address, 4, 4);
+  } else if (viewportWidth < 1024) {
+    display = truncateAddress(address, 6, 6);
+  } else {
+    display = truncateAddress(address, 8, 8);
+  }
   const { text, icon: iconSize } = sizeConfig[size];
   const invalidPublicKey = address.trim().startsWith("G") && !validateStellarAddress(address.trim());
 
@@ -180,6 +198,7 @@ export function AddressDisplay({
       <Tooltip content={address}>
         <span
           data-address
+          title={address}
           className={cn(
             "break-all leading-relaxed",
             text,

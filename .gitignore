@@ -9,9 +9,11 @@ lerna-debug.log*
 
 node_modules
 dist
+dist-app
 dist-ssr
 playwright-report
 test-results
+.lighthouseci
 *.local
 *.tgz
 

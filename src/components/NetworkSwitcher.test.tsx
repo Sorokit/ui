@@ -491,4 +491,43 @@ describe("NetworkSwitcher", { timeout: 15000 }, () => {
     ).toBeInTheDocument();
     expect(addCustomNetwork).not.toHaveBeenCalled();
   });
+
+  it("lets the user rename a custom network that collides with a built-in name", async () => {
+    render(<NetworkSwitcher />);
+    const trigger = screen.getByRole("button", { name: /current network: testnet/i });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(screen.getByText("Add Custom Network..."));
+
+    const nameInput = screen.getByLabelText(/network name \*/i);
+    fireEvent.change(nameInput, { target: { value: "testnet" } });
+    fireEvent.change(screen.getByLabelText(/rpc endpoint url \*/i), {
+      target: { value: "https://soroban-testnet.stellar.org" },
+    });
+
+    const form = screen
+      .getByRole("button", { name: /add & switch network/i })
+      .closest("form")!;
+    await act(async () => {
+      fireEvent.submit(form);
+    });
+
+    expect(
+      screen.getByText('Cannot add custom network with built-in name "testnet".'),
+    ).toBeInTheDocument();
+    expect(addCustomNetwork).not.toHaveBeenCalled();
+
+    // Rename to a name that does not collide, then save again.
+    fireEvent.change(nameInput, { target: { value: "My Testnet" } });
+    await act(async () => {
+      fireEvent.submit(form);
+    });
+
+    expect(addCustomNetwork).toHaveBeenCalledWith({
+      name: "My Testnet",
+      rpcUrl: "https://soroban-testnet.stellar.org",
+      horizonUrl: "http://localhost:8000",
+      passphrase: "Standalone Network ; February 2017",
+      status: "online",
+    });
+  });
 });

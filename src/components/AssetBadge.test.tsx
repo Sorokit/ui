@@ -523,6 +523,82 @@ describe("AssetBadge", () => {
       unmount();
     });
   });
+
+  describe("asset icon image and load-failure fallback (#1052)", () => {
+    it("renders an img icon for a known asset when iconUrl is provided", () => {
+      render(
+        <AssetBadge
+          balance={usdcBalance}
+          iconUrl="https://cdn.example.com/assets/usdc.png"
+        />,
+      );
+
+      const img = screen.getByRole("img", { name: "USDC icon" });
+      expect(img).toBeInTheDocument();
+      expect(img).toHaveAttribute("src", "https://cdn.example.com/assets/usdc.png");
+    });
+
+    it("supports iconUrl provided directly on the balance object", () => {
+      render(
+        <AssetBadge
+          balance={{
+            ...usdcBalance,
+            iconUrl: "https://cdn.example.com/assets/usdc-alt.png",
+          }}
+        />,
+      );
+
+      const img = screen.getByRole("img", { name: "USDC icon" });
+      expect(img).toHaveAttribute(
+        "src",
+        "https://cdn.example.com/assets/usdc-alt.png",
+      );
+    });
+
+    it("hides the broken img and shows the first-letter circular fallback when icon fails to load", () => {
+      const { container } = render(
+        <AssetBadge
+          balance={unknownBalance}
+          iconUrl="https://cdn.example.com/assets/missing-wavex.png"
+        />,
+      );
+
+      const img = screen.getByRole("img", { name: "WAVEX icon" });
+      expect(img).toBeInTheDocument();
+
+      fireEvent.error(img);
+
+      // Broken image must no longer be rendered
+      expect(screen.queryByRole("img")).not.toBeInTheDocument();
+
+      // Circular fallback renders first letter of asset code
+      const fallbackCircle = container.querySelector(".rounded-full");
+      expect(fallbackCircle).toBeInTheDocument();
+      expect(fallbackCircle?.textContent).toBe("W");
+    });
+
+    it("resets error state and renders the new image when iconUrl prop updates", () => {
+      const { rerender } = render(
+        <AssetBadge
+          balance={unknownBalance}
+          iconUrl="https://cdn.example.com/assets/404.png"
+        />,
+      );
+
+      fireEvent.error(screen.getByRole("img", { name: "WAVEX icon" }));
+      expect(screen.queryByRole("img")).not.toBeInTheDocument();
+
+      rerender(
+        <AssetBadge
+          balance={unknownBalance}
+          iconUrl="https://cdn.example.com/assets/wavex.png"
+        />,
+      );
+
+      const newImg = screen.getByRole("img", { name: "WAVEX icon" });
+      expect(newImg).toHaveAttribute("src", "https://cdn.example.com/assets/wavex.png");
+    });
+  });
 });
 
 // #1295: snapshot coverage so an unintended markup/class change on a given

@@ -1,0 +1,49 @@
+name: Lighthouse Performance CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lighthouse:
+    name: Lighthouse Performance Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Collect Lighthouse metrics and generate reports
+        run: |
+          npx --yes @lhci/cli@0.15.1 collect --config=./lighthouserc.json
+          npx --yes @lhci/cli@0.15.1 upload --config=./lighthouserc.json
+
+      - name: Check performance regressions and publish summary
+        run: |
+          node scripts/check-lighthouse-report.mjs .lighthouseci lighthouserc.json
+          npx --yes @lhci/cli@0.15.1 assert --config=./lighthouserc.json
+
+      - name: Upload Lighthouse CI reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse-reports
+          path: .lighthouseci
+          include-hidden-files: true
+          if-no-files-found: warn

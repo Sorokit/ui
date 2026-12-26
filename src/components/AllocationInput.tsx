@@ -81,12 +81,49 @@ export function AllocationInput({
   // Issue #655: keep the raw text the user typed so clearing the field does not
   // immediately collapse to 0. The parsed value is only committed on blur.
   const [draft, setDraft] = useState<Record<string, string>>({});
+  const [pasteErrors, setPasteErrors] = useState<Record<string, string>>({});
+
+  function clearPasteError(assetCode: string) {
+    setPasteErrors((prev) => {
+      if (!prev[assetCode]) return prev;
+      const next = { ...prev };
+      delete next[assetCode];
+      return next;
+    });
+  }
+
+  function handlePaste(assetCode: string, e: React.ClipboardEvent<HTMLInputElement>) {
+    const raw = e.clipboardData.getData("text").trim();
+    e.preventDefault();
+
+    if (raw === "" || !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw)) {
+      setPasteErrors((prev) => ({
+        ...prev,
+        [assetCode]: "Enter a number between 0 and 100.",
+      }));
+      return;
+    }
+
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+      setPasteErrors((prev) => ({
+        ...prev,
+        [assetCode]: "Enter a number between 0 and 100.",
+      }));
+      return;
+    }
+
+    clearPasteError(assetCode);
+    setDraft((prev) => ({ ...prev, [assetCode]: raw }));
+    onChange({ ...targets, [assetCode]: parsed });
+  }
   const precisionErrorId = useId();
   const tooPrecise = Object.values(draft).some(
     (raw) => decimalPlaces(raw) > MAX_ALLOCATION_DECIMALS,
   );
 
   function handleChange(assetCode: string, raw: string) {
+    clearPasteError(assetCode);
     setDraft((prev) => ({ ...prev, [assetCode]: raw }));
     if (raw.trim() === "") return;
     const parsed = parseFloat(raw);
@@ -196,9 +233,12 @@ export function AllocationInput({
           const diff = target - asset.currentPct;
           const label = diffLabel(diff);
           const color = SLICE_COLORS[i % SLICE_COLORS.length];
+          const pasteError = pasteErrors[asset.assetCode];
+          const pasteErrorId = `allocation-paste-error-${asset.assetCode}`;
 
           return (
-            <div key={asset.assetCode} className="flex items-center gap-3">
+            <div key={asset.assetCode}>
+              <div className="flex items-center gap-3">
               {/* Colour swatch */}
               <span
                 aria-hidden="true"
@@ -250,9 +290,10 @@ export function AllocationInput({
                   placeholder="0"
                   disabled={disabled}
                   aria-label={`Target allocation for ${asset.assetCode}`}
-                  aria-invalid={isInvalid || undefined}
+                  aria-invalid={pasteError ? true : isInvalid || undefined}
                   aria-describedby={
                     [
+                      pasteError ? pasteErrorId : null,
                       isInvalid ? totalErrorId : null,
                       decimalPlaces(draft[asset.assetCode] ?? "") > MAX_ALLOCATION_DECIMALS
                         ? precisionErrorId
@@ -264,6 +305,7 @@ export function AllocationInput({
                   onChange={(e) => handleChange(asset.assetCode, e.target.value)}
                   onBlur={() => handleBlur(asset.assetCode)}
                   onKeyDown={(e) => handleKeyDown(e, asset.assetCode)}
+                  onPaste={(e) => handlePaste(asset.assetCode, e)}
                   className={cn(
                     "h-8 w-20 rounded-lg border bg-surface-2 pl-3 pr-6",
                     "text-[12px] text-ink tabular-nums",
@@ -294,6 +336,16 @@ export function AllocationInput({
               >
                 {isInvalid ? "!" : ""}
               </span>
+              </div>
+              {pasteError && (
+                <p
+                  id={pasteErrorId}
+                  role="alert"
+                  className="mt-1 ml-17 text-[11px] text-red"
+                >
+                  {pasteError}
+                </p>
+              )}
             </div>
           );
         })}

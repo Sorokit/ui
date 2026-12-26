@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -567,6 +567,167 @@ describe("ErrorBoundary", () => {
       expect(
         screen.getByRole("button", { name: /copy error details/i })
       ).toBeInTheDocument();
+    });
+  });
+
+  // Issue #1304: async error catching, state recovery, child error propagation & fallback UI.
+  describe("error scenario coverage (issue #1304)", () => {
+    it("catches an async error surfaced into render state and invokes onError", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const onError = vi.fn();
+
+      const AsyncFailingChild = () => {
+        const [asyncError, setAsyncError] = useState<Error | null>(null);
+
+        useEffect(() => {
+          let active = true;
+          Promise.reject(new Error("Async network failure")).catch((err: unknown) => {
+            if (active) {
+              setAsyncError(err instanceof Error ? err : new Error(String(err)));
+            }
+          });
+          return () => {
+            active = false;
+          };
+        }, []);
+
+        if (asyncError) {
+          throw asyncError;
+        }
+
+        return <div data-testid="async-loading">Loading async data...</div>;
+      };
+
+      render(
+        <ErrorBoundary onError={onError}>
+          <AsyncFailingChild />
+        </ErrorBoundary>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Something went wrong")).toBeInTheDocument();
+      });
+      expect(screen.getByText("Async network failure")).toBeInTheDocument();
+      expect(screen.queryByTestId("async-loading")).not.toBeInTheDocument();
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError.mock.calls[0][0]).toBeInstanceOf(Error);
+      expect(onError.mock.calls[0][0].message).toBe("Async network failure");
+    });
+
+    it("recovers from an async error when clicking the Try again recovery button", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const onRetry = vi.fn();
+      let shouldFailAsync = true;
+
+      const RecoverableAsyncChild = () => {
+        const [asyncError, setAsyncError] = useState<Error | null>(null);
+        const [data, setData] = useState<string | null>(null);
+
+        useEffect(() => {
+          let active = true;
+          const req = shouldFailAsync
+            ? Promise.reject(new Error("Temporary async outage"))
+            : Promise.resolve("Recovered payload");
+
+          req.then(
+            (val) => {
+              if (active) setData(val);
+            },
+            (err: unknown) => {
+              if (active) {
+                setAsyncError(err instanceof Error ? err : new Error(String(err)));
+              }
+            },
+          );
+          return () => {
+            active = false;
+          };
+        }, []);
+
+        if (asyncError) {
+          throw asyncError;
+        }
+
+        return <div data-testid="async-result">{data ?? "Loading..."}</div>;
+      };
+
+      render(
+        <ErrorBoundary
+          onRetry={() => {
+            shouldFailAsync = false;
+            onRetry();
+          }}
+        >
+          <RecoverableAsyncChild />
+        </ErrorBoundary>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Temporary async outage")).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+
+      expect(onRetry).toHaveBeenCalledTimes(1);
+      await waitFor(() => {
+        expect(screen.getByTestId("async-result")).toHaveTextContent("Recovered payload");
+      });
+      expect(screen.queryByText("Something went wrong")).not.toBeInTheDocument();
+    });
+
+    it("propagates errors from deeply nested child components while isolating siblings", () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const onError = vi.fn();
+
+      const DeepChild = () => {
+        throw new Error("Deep descendant failure");
+      };
+
+      const MiddleWrapper = () => (
+        <section>
+          <DeepChild />
+        </section>
+      );
+
+      render(
+        <div>
+          <div data-testid="unaffected-sibling">Sibling stays mounted</div>
+          <ErrorBoundary onError={onError}>
+            <div>
+              <MiddleWrapper />
+            </div>
+          </ErrorBoundary>
+        </div>
+      );
+
+      expect(screen.getByTestId("unaffected-sibling")).toBeInTheDocument();
+      expect(screen.getByText("Something went wrong")).toBeInTheDocument();
+      expect(screen.getByText("Deep descendant failure")).toBeInTheDocument();
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError.mock.calls[0][1].componentStack).toContain("DeepChild");
+      expect(onError.mock.calls[0][1].componentStack).toContain("MiddleWrapper");
+    });
+
+    it("renders complete default error fallback UI with action controls and optional support link", () => {
+      vi.stubEnv("DEV", true);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      render(
+        <ErrorBoundary supportUrl="https://github.com/Sorokit/ui/issues">
+          <ThrowingComponent shouldThrow={true} errorMessage="Fallback UI check" />
+        </ErrorBoundary>
+      );
+
+      expect(screen.getByRole("heading", { name: "Something went wrong" })).toBeInTheDocument();
+      expect(screen.getByText("Fallback UI check")).toBeInTheDocument();
+      expect(screen.getByTestId("error-id").textContent).toMatch(/^Error #[0-9a-f]{6}$/);
+      expect(screen.getByRole("button", { name: /copy error details/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /reload page/i })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /report this issue/i })).toHaveAttribute(
+        "href",
+        "https://github.com/Sorokit/ui/issues"
+      );
     });
   });
 });

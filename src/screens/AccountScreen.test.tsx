@@ -2,6 +2,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSorokit } from "@/context/useSorokit";
+import {
+  createMockAccount,
+  createMockBalance,
+  createMockNetworkInfo,
+} from "@/test/factories";
 
 import { AccountScreen } from "./AccountScreen";
 
@@ -210,17 +215,17 @@ describe("AccountScreen", () => {
       mockContext({
         isConnected: true,
         address: ADDRESS,
-        account: {
+        account: createMockAccount({
           sequence: "1",
           address: ADDRESS,
-        },
+        }),
         balances: [],
-        network: {
+        network: createMockNetworkInfo({
           name: "testnet",
           rpcUrl: "x",
           horizonUrl: "x",
           passphrase: "x",
-        },
+        }),
       });
 
       let downloadName: string | null = null;
@@ -344,24 +349,24 @@ describe("AccountScreen", () => {
   describe("account summary card (#1095)", () => {
     const ADDRESS =
       "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
-    const MOCK_ACCOUNT_DATA = {
+    const MOCK_ACCOUNT_DATA = createMockAccount({
       address: ADDRESS,
       sequence: "987654321",
       subentryCount: 4,
-    };
+    });
 
     it("renders the summary card at the top of the screen when connected with an account", () => {
       mockContext({
         isConnected: true,
         account: MOCK_ACCOUNT_DATA,
         balances: [
-          { asset: "XLM", balance: "100.0000000", assetType: "native" },
-          {
+          createMockBalance({ balance: "100.0000000" }),
+          createMockBalance({
             asset: "USDC",
             balance: "50.0000000",
             assetType: "credit_alphanum4",
             assetCode: "USDC",
-          },
+          }),
         ],
       });
 
