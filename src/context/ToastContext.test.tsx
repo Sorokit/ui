@@ -327,6 +327,33 @@ describe("ToastContext", () => {
       expect(api().toasts).toHaveLength(0);
     });
 
+    it("pauses a 3s auto-dismiss on hover and resumes on leave", () => {
+      renderToasts();
+      act(() => {
+        api().info("Read me", { duration: 3000 });
+      });
+
+      const toast = screen.getByRole("alert");
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      fireEvent.mouseEnter(toast);
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(api().toasts).toHaveLength(1);
+
+      fireEvent.mouseLeave(toast);
+      act(() => {
+        vi.advanceTimersByTime(1999);
+      });
+      expect(api().toasts).toHaveLength(1);
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(api().toasts).toHaveLength(0);
+    });
+
     it("pauses the countdown while focused and resumes on blur", () => {
       renderToasts();
       act(() => {
