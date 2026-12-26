@@ -171,8 +171,11 @@ export function FeeEstimator({
   );
 
   const load = useCallback(async () => {
-    await hookLoad();
-  }, [hookLoad]);
+    const loaded = await hookLoad();
+    // `fee` keeps its identity when prices are unchanged, so the effect above
+    // won't run; still report a refresh the user asked for.
+    if (loaded && loaded === fee) onFeeLoadRef.current?.(loaded);
+  }, [hookLoad, fee]);
 
   // Register a cancel callback so `resetTransactionWatchers` can stop polling
   // on network switch (#715) and unmount (#861).

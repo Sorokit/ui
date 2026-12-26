@@ -3,7 +3,7 @@
  * asset in their portfolio.
  *
  * Features:
- * - Numeric input per asset clamped to 0–100
+ * - Numeric input per asset clamped to 0–100 and rounded to 2 decimal places
  * - Live sum indicator with colour feedback (red when ≠ 100, green when exact)
  * - Every row is highlighted as invalid while the total is not exactly 100%
  * - Arrow Up / Arrow Down nudge a target by 0.1%
@@ -38,6 +38,23 @@ function sumTargets(targets: Record<string, number>): number {
 /** Arrow-key increment, in percentage points. */
 const ARROW_STEP = 0.1;
 
+/**
+ * Targets are stored to the cent (0.01%), the same precision Distribute Evenly
+ * works in (#1293). Extra typed decimals are rounded away on commit.
+ */
+export const MAX_ALLOCATION_DECIMALS = 2;
+
+/** Clamps to 0–100 and rounds to MAX_ALLOCATION_DECIMALS places. */
+function normalizeTarget(value: number): number {
+  const factor = 10 ** MAX_ALLOCATION_DECIMALS;
+  return Math.min(100, Math.max(0, Math.round(value * factor) / factor));
+}
+
+function decimalPlaces(raw: string): number {
+  const match = /\.(\d*)/.exec(raw.trim());
+  return match ? match[1].length : 0;
+}
+
 function diffLabel(diff: number): string {
   if (Math.abs(diff) < 0.01) return "";
   return diff > 0 ? `+${diff.toFixed(1)}%` : `${diff.toFixed(1)}%`;
@@ -64,14 +81,54 @@ export function AllocationInput({
   // Issue #655: keep the raw text the user typed so clearing the field does not
   // immediately collapse to 0. The parsed value is only committed on blur.
   const [draft, setDraft] = useState<Record<string, string>>({});
+  const [pasteErrors, setPasteErrors] = useState<Record<string, string>>({});
+
+  function clearPasteError(assetCode: string) {
+    setPasteErrors((prev) => {
+      if (!prev[assetCode]) return prev;
+      const next = { ...prev };
+      delete next[assetCode];
+      return next;
+    });
+  }
+
+  function handlePaste(assetCode: string, e: React.ClipboardEvent<HTMLInputElement>) {
+    const raw = e.clipboardData.getData("text").trim();
+    e.preventDefault();
+
+    if (raw === "" || !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw)) {
+      setPasteErrors((prev) => ({
+        ...prev,
+        [assetCode]: "Enter a number between 0 and 100.",
+      }));
+      return;
+    }
+
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+      setPasteErrors((prev) => ({
+        ...prev,
+        [assetCode]: "Enter a number between 0 and 100.",
+      }));
+      return;
+    }
+
+    clearPasteError(assetCode);
+    setDraft((prev) => ({ ...prev, [assetCode]: raw }));
+    onChange({ ...targets, [assetCode]: parsed });
+  }
+  const precisionErrorId = useId();
+  const tooPrecise = Object.values(draft).some(
+    (raw) => decimalPlaces(raw) > MAX_ALLOCATION_DECIMALS,
+  );
 
   function handleChange(assetCode: string, raw: string) {
+    clearPasteError(assetCode);
     setDraft((prev) => ({ ...prev, [assetCode]: raw }));
     if (raw.trim() === "") return;
     const parsed = parseFloat(raw);
     if (isNaN(parsed)) return;
-    const value = Math.min(100, Math.max(0, parsed));
-    onChange({ ...targets, [assetCode]: value });
+    onChange({ ...targets, [assetCode]: normalizeTarget(parsed) });
   }
 
   function handleBlur(assetCode: string) {
@@ -83,7 +140,7 @@ export function AllocationInput({
     });
     if (raw === undefined) return;
     const parsed = parseFloat(raw);
-    const value = isNaN(parsed) ? 0 : Math.min(100, Math.max(0, parsed));
+    const value = isNaN(parsed) ? 0 : normalizeTarget(parsed);
     onChange({ ...targets, [assetCode]: value });
   }
 
@@ -170,13 +227,18 @@ export function AllocationInput({
       {/* Per-asset rows */}
       <div className="flex flex-col gap-2">
         {assets.map((asset, i) => {
-          const target = targets[asset.assetCode] ?? 0;
+          // Treat missing/NaN targets as empty so the input never shows "NaN".
+          const rawTarget = targets[asset.assetCode];
+          const target = Number.isFinite(rawTarget) ? rawTarget : 0;
           const diff = target - asset.currentPct;
           const label = diffLabel(diff);
           const color = SLICE_COLORS[i % SLICE_COLORS.length];
+          const pasteError = pasteErrors[asset.assetCode];
+          const pasteErrorId = `allocation-paste-error-${asset.assetCode}`;
 
           return (
-            <div key={asset.assetCode} className="flex items-center gap-3">
+            <div key={asset.assetCode}>
+              <div className="flex items-center gap-3">
               {/* Colour swatch */}
               <span
                 aria-hidden="true"
@@ -228,11 +290,22 @@ export function AllocationInput({
                   placeholder="0"
                   disabled={disabled}
                   aria-label={`Target allocation for ${asset.assetCode}`}
-                  aria-invalid={isInvalid || undefined}
-                  aria-describedby={isInvalid ? totalErrorId : undefined}
+                  aria-invalid={pasteError ? true : isInvalid || undefined}
+                  aria-describedby={
+                    [
+                      pasteError ? pasteErrorId : null,
+                      isInvalid ? totalErrorId : null,
+                      decimalPlaces(draft[asset.assetCode] ?? "") > MAX_ALLOCATION_DECIMALS
+                        ? precisionErrorId
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" ") || undefined
+                  }
                   onChange={(e) => handleChange(asset.assetCode, e.target.value)}
                   onBlur={() => handleBlur(asset.assetCode)}
                   onKeyDown={(e) => handleKeyDown(e, asset.assetCode)}
+                  onPaste={(e) => handlePaste(asset.assetCode, e)}
                   className={cn(
                     "h-8 w-20 rounded-lg border bg-surface-2 pl-3 pr-6",
                     "text-[12px] text-ink tabular-nums",
@@ -263,6 +336,16 @@ export function AllocationInput({
               >
                 {isInvalid ? "!" : ""}
               </span>
+              </div>
+              {pasteError && (
+                <p
+                  id={pasteErrorId}
+                  role="alert"
+                  className="mt-1 ml-17 text-[11px] text-red"
+                >
+                  {pasteError}
+                </p>
+              )}
             </div>
           );
         })}
@@ -294,6 +377,13 @@ export function AllocationInput({
           )}
         </span>
       </div>
+
+      {tooPrecise && (
+        <p id={precisionErrorId} className="text-[11px] text-orange">
+          Targets support at most {MAX_ALLOCATION_DECIMALS} decimal places. Extra decimals are
+          rounded.
+        </p>
+      )}
 
       {isOver ? (
         <p id={totalErrorId} role="alert" className="text-[11px] text-red">

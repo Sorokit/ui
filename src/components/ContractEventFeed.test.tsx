@@ -1551,3 +1551,142 @@ describe("ContractEventFeed — error handling (#1096)", () => {
     await waitFor(() => expect(getEvents).toHaveBeenCalledTimes(3));
   });
 });
+
+describe("ContractEventFeed — page navigation (#1300)", () => {
+  const makeEvents = (count: number, firstLedger = 1001): ContractEvent[] =>
+    Array.from({ length: count }, (_, i) => ({
+      ...MOCK_EVENT,
+      id: `evt-${firstLedger + i}`,
+      type: i % 2 === 0 ? "transfer" : "mint",
+      ledger: firstLedger + i,
+    }));
+
+  const ledgers = () => screen.queryAllByText(/^\d{4}$/).map((el) => Number(el.textContent));
+  const next = () => screen.getByRole("button", { name: "Next" });
+  const prev = () => screen.getByRole("button", { name: "Prev" });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.sessionStorage.clear();
+  });
+
+  it("shows the first page and the page number on load", async () => {
+    mockGetEvents({ data: makeEvents(5), error: null });
+    render(<ContractEventFeed contractId={CONTRACT_ID} pageSize={2} />);
+
+    expect(await screen.findByText("Page 1 of 3")).toBeInTheDocument();
+    expect(
+      screen.getByRole("navigation", { name: "Contract events pagination" }),
+    ).toBeInTheDocument();
+    expect(ledgers()).toEqual([1001, 1002]);
+    expect(prev()).toBeDisabled();
+    expect(next()).toBeEnabled();
+  });
+
+  it("moves through every page with Next, ending on a partial last page", async () => {
+    mockGetEvents({ data: makeEvents(5), error: null });
+    render(<ContractEventFeed contractId={CONTRACT_ID} pageSize={2} />);
+    await screen.findByText("Page 1 of 3");
+
+    fireEvent.click(next());
+    expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
+    expect(ledgers()).toEqual([1003, 1004]);
+    expect(prev()).toBeEnabled();
+    expect(next()).toBeEnabled();
+
+    fireEvent.click(next());
+    expect(screen.getByText("Page 3 of 3")).toBeInTheDocument();
+    expect(ledgers()).toEqual([1005]);
+    expect(next()).toBeDisabled();
+
+    fireEvent.click(next());
+    expect(screen.getByText("Page 3 of 3")).toBeInTheDocument();
+    expect(ledgers()).toEqual([1005]);
+  });
+
+  it("moves back to the first page with Prev", async () => {
+    mockGetEvents({ data: makeEvents(5), error: null });
+    render(<ContractEventFeed contractId={CONTRACT_ID} pageSize={2} />);
+    await screen.findByText("Page 1 of 3");
+    fireEvent.click(next());
+    fireEvent.click(next());
+
+    fireEvent.click(prev());
+    expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
+    expect(ledgers()).toEqual([1003, 1004]);
+
+    fireEvent.click(prev());
+    expect(screen.getByText("Page 1 of 3")).toBeInTheDocument();
+    expect(ledgers()).toEqual([1001, 1002]);
+    expect(prev()).toBeDisabled();
+  });
+
+  it("adds no empty page when the events exactly fill the last one", async () => {
+    mockGetEvents({ data: makeEvents(4), error: null });
+    render(<ContractEventFeed contractId={CONTRACT_ID} pageSize={2} />);
+    await screen.findByText("Page 1 of 2");
+
+    fireEvent.click(next());
+    expect(ledgers()).toEqual([1003, 1004]);
+    expect(next()).toBeDisabled();
+  });
+
+  it.each([
+    ["the events fit on one page", 2],
+    ["pageSize is omitted", undefined],
+  ])("shows every event and no page controls when %s", async (_, pageSize) => {
+    mockGetEvents({ data: makeEvents(2), error: null });
+    render(<ContractEventFeed contractId={CONTRACT_ID} pageSize={pageSize} />);
+
+    await screen.findByText("1001");
+    expect(ledgers()).toEqual([1001, 1002]);
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  });
+
+  it("returns to the first page and recounts pages when a type filter changes", async () => {
+    mockGetEvents({ data: makeEvents(6), error: null });
+    render(<ContractEventFeed contractId={CONTRACT_ID} pageSize={2} />);
+    await screen.findByText("Page 1 of 3");
+    fireEvent.click(next());
+
+    fireEvent.click(screen.getByRole("button", { name: "mint (3)" }));
+    expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
+    expect(ledgers()).toEqual([1001, 1003]);
+  });
+
+  it("falls back to the new last page when a refresh returns fewer events", async () => {
+    const getEvents = vi
+      .fn()
+      .mockResolvedValueOnce({ data: makeEvents(6), error: null })
+      .mockResolvedValue({ data: makeEvents(3), error: null });
+    vi.mocked(getClient).mockReturnValue({
+      soroban: { getEvents },
+    } as unknown as SorokitClient);
+    render(<ContractEventFeed contractId={CONTRACT_ID} pageSize={2} />);
+    await screen.findByText("Page 1 of 3");
+    fireEvent.click(next());
+    fireEvent.click(next());
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Page 2 of 2")).toBeInTheDocument();
+    expect(ledgers()).toEqual([1003]);
+
+    // Prev moves from the page on screen, not the page that no longer exists.
+    fireEvent.click(prev());
+    expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
+  });
+
+  it("starts from the first page when contractId changes", async () => {
+    mockGetEvents({ data: makeEvents(4), error: null });
+    const { rerender } = render(
+      <ContractEventFeed contractId={CONTRACT_ID} pageSize={2} />,
+    );
+    await screen.findByText("Page 1 of 2");
+    fireEvent.click(next());
+
+    mockGetEvents({ data: makeEvents(4, 2001), error: null });
+    rerender(<ContractEventFeed contractId={`C${"A".repeat(55)}`} pageSize={2} />);
+    expect(await screen.findByText("Page 1 of 2")).toBeInTheDocument();
+    expect(ledgers()).toEqual([2001, 2002]);
+  });
+});

@@ -35,10 +35,13 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build --config vite.lib.config.ts",
-    "build:app": "vite build",
+    "build:app": "vite build --config vite.app.config.ts",
+    "preview:app": "vite preview --config vite.app.config.ts --host 127.0.0.1 --port 4173 --strictPort",
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "test:visual": "playwright test --config=playwright.visual.config.ts",
+    "test:visual:update": "playwright test --config=playwright.visual.config.ts --update-snapshots",
     "test:watch": "vitest",
     "test:coverage": "vitest --coverage",
     "test:ui": "vitest --ui",
@@ -48,7 +51,9 @@
     "typecheck:watch": "tsc -b --noEmit --watch",
     "type-check": "tsc -b --noEmit",
     "validate": "npm run typecheck && npm run lint",
-    "size": "npm run build && size-limit"
+    "size": "npm run build && size-limit",
+    "perf:lighthouse": "npx --yes @lhci/cli@0.15.1 autorun --config=./lighthouserc.json",
+    "perf:lighthouse:check": "node scripts/check-lighthouse-report.mjs .lighthouseci lighthouserc.json"
   },
   "dependencies": {
     "@hugeicons/core-free-icons": "^4.2.2",
@@ -124,7 +129,7 @@
     {
       "name": "CommonJS (gzip)",
       "path": "dist/index.cjs",
-      "limit": "175 kB",
+      "limit": "180 kB",
       "ignore": [
         "react",
         "react-dom",

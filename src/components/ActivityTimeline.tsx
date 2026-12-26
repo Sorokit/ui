@@ -15,6 +15,14 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useSorokit } from "@/context/useSorokit";
+import {
+  type ActivityTimelineStatusFilter,
+  clearActivityTimelineFilters,
+  DEFAULT_ACTIVITY_TIMELINE_FILTERS,
+  type PersistedActivityTimelineFilters,
+  readActivityTimelineFilters,
+  writeActivityTimelineFilters,
+} from "@/lib/activity-timeline-storage";
 import type { GroupedTransaction, Operation, TimelineFilter, TimelineGroup } from "@/lib/client";
 import { cn, truncateAddress } from "@/lib/utils";
 
@@ -33,6 +41,9 @@ const OPERATION_TYPES = [
   { value: "allow_trust", label: "Allow Trust" },
   { value: "account_creator", label: "Account Creator" },
 ];
+const VALID_OPERATION_TYPES: ReadonlySet<string> = new Set(
+  OPERATION_TYPES.map((t) => t.value),
+);
 // Labels are deliberately distinct from the row-level "Success"/"Failed"
 // badge text (e.g. "Succeeded" rather than "Success") so a test asserting
 // on that badge text can't accidentally match one of these filter chips
@@ -299,7 +310,7 @@ function BigChevronIcon({ expanded }: { expanded: boolean }) {
   );
 }
 
-type StatusFilter = "all" | "success" | "failed";
+type StatusFilter = ActivityTimelineStatusFilter;
 
 /**
  * Applies the status filter client-side, dropping groups left with no
@@ -320,8 +331,13 @@ function filterGroupsByStatus(
     .filter((group) => group.transactions.length > 0);
 }
 
+/**
+ * Chronological transaction and operation timeline with filtering, status
+ * chips, and per-address `sessionStorage` filter persistence (#1035).
+ */
 export function ActivityTimeline({ className }: { className?: string }) {
   const { address, isConnected, network, client } = useSorokit();
+  const activeAddress = isConnected && address ? address : null;
   const [groups, setGroups] = useState<TimelineGroup[]>([]);
   // Start in the loading state when a fetch is about to run, so the empty
   // state never flashes (and can't be mistaken for loaded data) during the
@@ -330,13 +346,45 @@ export function ActivityTimeline({ className }: { className?: string }) {
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
-  const [filters, setFilters] = useState<TimelineFilter>({ operationType: "all" });
   const [filterOpen, setFilterOpen] = useState(false);
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
-  const [searchInput, setSearchInput] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [filterState, setFilterState] = useState<PersistedActivityTimelineFilters>(
+    () =>
+      activeAddress
+        ? readActivityTimelineFilters(activeAddress, VALID_OPERATION_TYPES)
+        : DEFAULT_ACTIVITY_TIMELINE_FILTERS,
+  );
+  const [prevActiveAddress, setPrevActiveAddress] = useState<string | null>(
+    activeAddress,
+  );
   const abortRef = useRef<AbortController | null>(null);
+  const lastConnectedAddressRef = useRef<string | null>(activeAddress);
+
+  if (prevActiveAddress !== activeAddress) {
+    setPrevActiveAddress(activeAddress);
+    setFilterState(
+      activeAddress
+        ? readActivityTimelineFilters(activeAddress, VALID_OPERATION_TYPES)
+        : DEFAULT_ACTIVITY_TIMELINE_FILTERS,
+    );
+    setPage(1);
+  }
+
+  useEffect(() => {
+    const prevAddr = lastConnectedAddressRef.current;
+    lastConnectedAddressRef.current = activeAddress;
+
+    if (activeAddress === null) {
+      if (prevAddr) {
+        clearActivityTimelineFilters(prevAddr);
+      }
+      return;
+    }
+
+    writeActivityTimelineFilters(activeAddress, filterState);
+  }, [activeAddress, filterState]);
+
+  const { operationType, dateFrom, dateTo, searchInput, statusFilter } =
+    filterState;
 
   const loadTimeline = useCallback(() => {
     if (!address || !client) return;
@@ -349,8 +397,8 @@ export function ActivityTimeline({ className }: { className?: string }) {
     setError(null);
 
     const f: TimelineFilter = {};
-    if (filters.operationType && filters.operationType !== "all") {
-      f.operationType = filters.operationType;
+    if (operationType && operationType !== "all") {
+      f.operationType = operationType;
     }
     if (dateFrom) f.dateFrom = dateFrom;
     if (dateTo) f.dateTo = dateTo;
@@ -384,7 +432,7 @@ export function ActivityTimeline({ className }: { className?: string }) {
         if (controller.signal.aborted) return;
         setLoading(false);
       });
-  }, [address, client, page, filters, dateFrom, dateTo, searchInput]);
+  }, [address, client, page, operationType, dateFrom, dateTo, searchInput]);
 
   useEffect(() => {
     if (!address) return;
@@ -409,16 +457,15 @@ export function ActivityTimeline({ className }: { className?: string }) {
   }, []);
 
   const resetFilters = useCallback(() => {
-    setFilters({ operationType: "all" });
-    setDateFrom("");
-    setDateTo("");
-    setSearchInput("");
-    setStatusFilter("all");
+    setFilterState(DEFAULT_ACTIVITY_TIMELINE_FILTERS);
     setPage(1);
-  }, []);
+    if (activeAddress) {
+      clearActivityTimelineFilters(activeAddress);
+    }
+  }, [activeAddress]);
 
   const hasActiveFilters =
-    filters.operationType !== "all" ||
+    operationType !== "all" ||
     dateFrom !== "" ||
     dateTo !== "" ||
     searchInput !== "" ||
@@ -463,7 +510,9 @@ export function ActivityTimeline({ className }: { className?: string }) {
         {STATUS_FILTER_CHIPS.map((chip) => (
           <button
             key={chip.value}
-            onClick={() => setStatusFilter(chip.value)}
+            onClick={() =>
+              setFilterState((prev) => ({ ...prev, statusFilter: chip.value }))
+            }
             aria-pressed={statusFilter === chip.value}
             className={cn(
               "px-3 py-1 rounded-full text-[12px] font-medium border transition-colors",
@@ -484,8 +533,14 @@ export function ActivityTimeline({ className }: { className?: string }) {
               <label htmlFor="at-operation-type" className="text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-4">Operation Type</label>
               <select
                 id="at-operation-type"
-                value={filters.operationType ?? "all"}
-                onChange={(e) => setFilters((prev) => ({ ...prev, operationType: e.target.value }))}
+                value={operationType}
+                onChange={(e) => {
+                  setFilterState((prev) => ({
+                    ...prev,
+                    operationType: e.target.value,
+                  }));
+                  setPage(1);
+                }}
                 className="h-9 w-full rounded-lg border border-line bg-surface-2 px-3 text-[13px] text-ink outline-none focus:border-line-2 focus:ring-1 focus:ring-brand-dim disabled:opacity-40"
               >
                 {OPERATION_TYPES.map((t) => (
@@ -499,7 +554,13 @@ export function ActivityTimeline({ className }: { className?: string }) {
                 id="at-date-from"
                 type="date"
                 value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
+                onChange={(e) => {
+                  setFilterState((prev) => ({
+                    ...prev,
+                    dateFrom: e.target.value,
+                  }));
+                  setPage(1);
+                }}
                 className="h-9 w-full rounded-lg border border-line bg-surface-2 px-3 text-[13px] text-ink outline-none focus:border-line-2 focus:ring-1 focus:ring-brand-dim disabled:opacity-40"
               />
             </div>
@@ -509,7 +570,13 @@ export function ActivityTimeline({ className }: { className?: string }) {
                 id="at-date-to"
                 type="date"
                 value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
+                onChange={(e) => {
+                  setFilterState((prev) => ({
+                    ...prev,
+                    dateTo: e.target.value,
+                  }));
+                  setPage(1);
+                }}
                 className="h-9 w-full rounded-lg border border-line bg-surface-2 px-3 text-[13px] text-ink outline-none focus:border-line-2 focus:ring-1 focus:ring-brand-dim disabled:opacity-40"
               />
             </div>
@@ -522,7 +589,13 @@ export function ActivityTimeline({ className }: { className?: string }) {
                 placeholder="Search by address or transaction hash..."
                 aria-label="Search by address or transaction hash"
                 value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
+                onChange={(e) => {
+                  setFilterState((prev) => ({
+                    ...prev,
+                    searchInput: e.target.value,
+                  }));
+                  setPage(1);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();

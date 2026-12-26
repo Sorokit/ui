@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSorokit } from "@/context/useSorokit";
+import { getActivityTimelineFilterStorageKey } from "@/lib/activity-timeline-storage";
 import type { GroupedTransaction, Operation, TimelineGroup } from "@/lib/client";
 import { getClient } from "@/lib/client";
 import {
@@ -110,6 +111,7 @@ describe("ActivityTimeline", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    window.sessionStorage.clear();
     vi.mocked(getClient).mockReturnValue(
       createActivityClient() as unknown as ReturnType<typeof getClient>,
     );
@@ -838,6 +840,165 @@ describe("ActivityTimeline", () => {
 
       const headers = container.querySelectorAll(".sticky.top-0");
       expect(headers.length).toBe(groups.length);
+    });
+  });
+
+  // ── Filter persistence across navigation & disconnect (#1035) ──────────
+
+  describe("filter persistence across remounts (#1035)", () => {
+    it("persists date range and operation type filters to sessionStorage and restores them on remount", async () => {
+      mockGetTimeline(makeTimelineGroups(1), 2);
+      vi.mocked(useSorokit).mockReturnValue(
+        DEFAULT_CONTEXT as unknown as ReturnType<typeof useSorokit>,
+      );
+
+      const { unmount } = render(<ActivityTimeline />);
+      await waitFor(() => {
+        expect(screen.getByText("Success")).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /toggle filters/i }));
+      fireEvent.change(screen.getByRole("combobox", { name: /operation type/i }), {
+        target: { value: "payment" },
+      });
+      fireEvent.change(screen.getByLabelText("From"), {
+        target: { value: "2026-07-01" },
+      });
+      fireEvent.change(screen.getByLabelText("To"), {
+        target: { value: "2026-07-26" },
+      });
+
+      const storageKey = getActivityTimelineFilterStorageKey(
+        DEFAULT_CONTEXT.address,
+      );
+      await waitFor(() => {
+        const stored = window.sessionStorage.getItem(storageKey);
+        expect(stored).not.toBeNull();
+        expect(JSON.parse(stored!)).toMatchObject({
+          operationType: "payment",
+          dateFrom: "2026-07-01",
+          dateTo: "2026-07-26",
+        });
+      });
+
+      // Simulate navigating away from TransactionsScreen and back.
+      unmount();
+
+      const requests = trackTimelineRequests();
+      render(<ActivityTimeline />);
+      await waitFor(() => {
+        expect(requests.urls.length).toBeGreaterThanOrEqual(1);
+      });
+
+      const restoredUrl = requests.urls[0];
+      expect(restoredUrl.searchParams.get("operationType")).toBe("payment");
+      expect(restoredUrl.searchParams.get("dateFrom")).toBe("2026-07-01");
+      expect(restoredUrl.searchParams.get("dateTo")).toBe("2026-07-26");
+
+      fireEvent.click(screen.getByRole("button", { name: /toggle filters/i }));
+      expect(
+        screen.getByRole("combobox", { name: /operation type/i }),
+      ).toHaveValue("payment");
+      expect(screen.getByLabelText("From")).toHaveValue("2026-07-01");
+      expect(screen.getByLabelText("To")).toHaveValue("2026-07-26");
+      requests.stop();
+    });
+
+    it("keys persisted filters by wallet address", async () => {
+      const secondAddress =
+        "GBRPYHIL2CI3WHGSUJGY6O7SROQOMJG7QBCACN4QPKUOQNXJDGONXHPA";
+      mockGetTimeline(makeTimelineGroups(1), 2);
+      vi.mocked(useSorokit).mockReturnValue(
+        DEFAULT_CONTEXT as unknown as ReturnType<typeof useSorokit>,
+      );
+
+      const { unmount } = render(<ActivityTimeline />);
+      await waitFor(() => {
+        expect(screen.getByText("Success")).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /toggle filters/i }));
+      fireEvent.change(screen.getByRole("combobox", { name: /operation type/i }), {
+        target: { value: "trade" },
+      });
+      fireEvent.change(screen.getByLabelText("From"), {
+        target: { value: "2026-06-01" },
+      });
+      unmount();
+
+      // Mounting with a different address should not inherit the first address's filters.
+      vi.mocked(useSorokit).mockReturnValue({
+        ...DEFAULT_CONTEXT,
+        address: secondAddress,
+      } as unknown as ReturnType<typeof useSorokit>);
+
+      render(<ActivityTimeline />);
+      await waitFor(() => {
+        expect(screen.getByText("Success")).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /toggle filters/i }));
+      expect(
+        screen.getByRole("combobox", { name: /operation type/i }),
+      ).toHaveValue("all");
+      expect(screen.getByLabelText("From")).toHaveValue("");
+    });
+
+    it("clears persisted filters on wallet disconnect", async () => {
+      mockGetTimeline(makeTimelineGroups(1), 2);
+      vi.mocked(useSorokit).mockReturnValue(
+        DEFAULT_CONTEXT as unknown as ReturnType<typeof useSorokit>,
+      );
+
+      const { rerender } = render(<ActivityTimeline />);
+      await waitFor(() => {
+        expect(screen.getByText("Success")).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /toggle filters/i }));
+      fireEvent.change(screen.getByRole("combobox", { name: /operation type/i }), {
+        target: { value: "payment" },
+      });
+      fireEvent.change(screen.getByLabelText("From"), {
+        target: { value: "2026-07-10" },
+      });
+      fireEvent.change(screen.getByLabelText("To"), {
+        target: { value: "2026-07-20" },
+      });
+
+      const storageKey = getActivityTimelineFilterStorageKey(
+        DEFAULT_CONTEXT.address,
+      );
+      await waitFor(() => {
+        expect(window.sessionStorage.getItem(storageKey)).not.toBeNull();
+      });
+
+      // Disconnect wallet
+      vi.mocked(useSorokit).mockReturnValue({
+        ...DEFAULT_CONTEXT,
+        isConnected: false,
+        address: null,
+      } as unknown as ReturnType<typeof useSorokit>);
+      rerender(<ActivityTimeline />);
+
+      await waitFor(() => {
+        expect(window.sessionStorage.getItem(storageKey)).toBeNull();
+      });
+
+      // Reconnecting should start with clean default filters
+      vi.mocked(useSorokit).mockReturnValue(
+        DEFAULT_CONTEXT as unknown as ReturnType<typeof useSorokit>,
+      );
+      rerender(<ActivityTimeline />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Success")).toBeInTheDocument();
+      });
+      expect(
+        screen.getByRole("combobox", { name: /operation type/i }),
+      ).toHaveValue("all");
+      expect(screen.getByLabelText("From")).toHaveValue("");
+      expect(screen.getByLabelText("To")).toHaveValue("");
     });
   });
 });

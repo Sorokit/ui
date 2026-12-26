@@ -1,0 +1,73 @@
+name: Visual Regression
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+    inputs:
+      update_snapshots:
+        description: "Regenerate baseline visual snapshots and upload them as an artifact"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  visual-regression:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Check for existing visual baselines
+        id: baselines
+        run: |
+          if [ -d "e2e/visual/__snapshots__" ] && find e2e/visual/__snapshots__ -name "*.png" | grep -q .; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Capture or update visual baselines
+        if: inputs.update_snapshots == true || steps.baselines.outputs.exists == 'false'
+        run: npm run test:visual:update
+
+      - name: Run visual regression checks
+        if: inputs.update_snapshots != true && steps.baselines.outputs.exists == 'true'
+        id: visual_run
+        continue-on-error: true
+        run: npm run test:visual
+
+      - name: Flag visual diffs and summarize results
+        if: ${{ !cancelled() }}
+        run: node scripts/check-visual-diff.mjs test-results/visual-report.json
+
+      - name: Upload visual regression report and diff images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-regression-report
+          if-no-files-found: ignore
+          path: |
+            playwright-report/visual
+            test-results
+
+      - name: Upload generated baseline snapshots
+        if: inputs.update_snapshots == true || steps.baselines.outputs.exists == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-regression-baselines
+          if-no-files-found: ignore
+          path: e2e/visual/__snapshots__

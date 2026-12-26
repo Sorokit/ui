@@ -93,24 +93,30 @@ describe("useIsVisible", () => {
   });
 
   it("updates back to true when the observed element becomes intersecting again", () => {
-    const node = document.createElement("div");
-    const { result, rerender } = renderHook(() => {
-      const [ref, isVisible] = useIsVisible<HTMLDivElement>();
-      ref.current = node;
-      return { ref, isVisible };
-    });
+    vi.useFakeTimers();
+    try {
+      const node = document.createElement("div");
+      const { result, rerender } = renderHook(() => {
+        const [ref, isVisible] = useIsVisible<HTMLDivElement>();
+        ref.current = node;
+        return { ref, isVisible };
+      });
 
-    act(() => {
-      MockIntersectionObserver.instances[0]!.trigger(false);
-    });
-    rerender();
-    expect(result.current.isVisible).toBe(false);
+      act(() => {
+        MockIntersectionObserver.instances[0]!.trigger(false);
+      });
+      rerender();
+      expect(result.current.isVisible).toBe(false);
 
-    act(() => {
-      MockIntersectionObserver.instances[0]!.trigger(true);
-    });
-    rerender();
-    expect(result.current.isVisible).toBe(true);
+      act(() => {
+        vi.advanceTimersByTime(100);
+        MockIntersectionObserver.instances[0]!.trigger(true);
+      });
+      rerender();
+      expect(result.current.isVisible).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("disconnects the observer on unmount", () => {
@@ -204,6 +210,64 @@ describe("useIsVisible", () => {
       rerender();
 
       expect(MockIntersectionObserver.instances.length).toBe(1);
+    });
+
+    it("defaults rootMargin to 100px for predictive visibility (#1213)", () => {
+      const node = document.createElement("div");
+      renderHook(() => {
+        const [ref] = useIsVisible<HTMLDivElement>();
+        ref.current = node;
+        return ref;
+      });
+
+      expect(MockIntersectionObserver.instances[0]!.options).toMatchObject({
+        threshold: 0,
+        rootMargin: "100px",
+      });
+    });
+
+    it("throttles rapid intersection updates to at most 10/second (100ms) and flushes final state (#1213)", () => {
+      vi.useFakeTimers();
+      try {
+        const node = document.createElement("div");
+        const seenValues: boolean[] = [];
+        const { result } = renderHook(() => {
+          const [ref, isVisible] = useIsVisible<HTMLDivElement>();
+          ref.current = node;
+          seenValues.push(isVisible);
+          return isVisible;
+        });
+
+        const observer = MockIntersectionObserver.instances[0]!;
+        // Leading-edge update fires immediately.
+        act(() => {
+          observer.trigger(false);
+        });
+        expect(result.current).toBe(false);
+        const countAfterLeading = seenValues.length;
+
+        // Fire 20 rapid alternating updates within 50ms: none should trigger
+        // intermediate re-renders before the 100ms throttle window expires.
+        act(() => {
+          for (let i = 0; i < 20; i += 1) {
+            vi.advanceTimersByTime(2);
+            observer.trigger(i % 2 === 0);
+          }
+          // End on true so trailing flush settles on true.
+          observer.trigger(true);
+        });
+        expect(seenValues.length).toBe(countAfterLeading);
+        expect(result.current).toBe(false);
+
+        // Advance past the 100ms throttle window -> trailing flush applies latest state.
+        act(() => {
+          vi.advanceTimersByTime(60);
+        });
+        expect(result.current).toBe(true);
+        expect(seenValues.length).toBe(countAfterLeading + 1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

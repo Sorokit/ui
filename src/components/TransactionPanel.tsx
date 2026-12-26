@@ -10,8 +10,18 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useOptionalToast } from "@/context/ToastContext";
 import { useSorokit } from "@/context/useSorokit";
+import { useUndoHistory } from "@/hooks/useUndoHistory";
+import { useXlmUsdPrice } from "@/hooks/useXlmUsdPrice";
 import { logAuditEvent } from "@/lib/audit-log";
 import { type NetworkInfo, type TxResult } from "@/lib/client";
+import type { PaymentDraft } from "@/lib/payment-draft";
+import { addRecentRecipient, loadRecentRecipients } from "@/lib/recent-recipients";
+import {
+  clearTransactionDraft,
+  loadTransactionDraft,
+  saveTransactionDraft,
+  type TransactionDraft,
+} from "@/lib/transaction-draft";
 import {
   cn,
   friendlyError,
@@ -113,6 +123,23 @@ export const MEMO_TYPES: { value: MemoType; label: string }[] = [
 const MEMO_HASH_HEX_LENGTH = 64;
 const MEMO_HASH_HEX_PATTERN = /^[0-9a-fA-F]{64}$/;
 
+/**
+ * Returns an error message when a text memo cannot be encoded as valid UTF-8
+ * (for example a lone UTF-16 surrogate from a pasted invalid byte sequence),
+ * otherwise null. Valid text, including emoji, round-trips unchanged through
+ * TextEncoder/TextDecoder. Issue #1215.
+ */
+export function getMemoTextUtf8Error(value: string): string | null {
+  if (value === "") return null;
+  try {
+    const encoded = new TextEncoder().encode(value);
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(encoded);
+    return decoded === value ? null : "Memo contains invalid UTF-8 characters";
+  } catch {
+    return "Memo contains invalid UTF-8 characters";
+  }
+}
+
 export interface MultiSendRow {
   id: string;
   destination: string;
@@ -123,28 +150,65 @@ export interface MultiSendRow {
   txHash?: string;
 }
 
+const FAVORITE_RECIPIENTS_KEY = "sorokit.favorite-recipients";
+
+function readFavoriteRecipients(): string[] {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(FAVORITE_RECIPIENTS_KEY) ?? "[]");
+    return Array.isArray(data)
+      ? [...new Set(data.filter((item): item is string => typeof item === "string" && validateStellarAddress(item)))].slice(0, 50)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Default remaining-XLM level (after amount + fee) below which a low balance
+ * warning is shown (#1255). Stellar accounts need a minimum reserve to stay
+ * open and to keep paying fees, so draining below a few XLM is usually a
+ * mistake worth flagging.
+ */
+export const DEFAULT_LOW_BALANCE_THRESHOLD_XLM = 5;
+
+/** Formats an XLM amount with up to 7 decimals and no trailing zeros. */
+function formatXlm(value: number): string {
+  return Number(Math.max(0, value).toFixed(7)).toString();
+}
+
 export interface TransactionPanelProps {
+  draft?: PaymentDraft;
   defaultDestination?: string;
   defaultAmount?: string;
   defaultMemo?: string;
   previewMode?: boolean;
+  /** Ask the user to re-check the recipient address before submitting. */
+  confirmRecipient?: boolean;
   decimals?: number;
   onSuccess?: (result: TxResult) => void;
   onError?: (error: string) => void;
   className?: string;
   defaultMode?: "single" | "multi";
+  /**
+   * Warn when an XLM payment would leave less than this many XLM in the
+   * account (after the network fee). Set to 0 to disable. Default: 5.
+   */
+  lowBalanceThreshold?: number;
 }
 
 export function TransactionPanel({
+  draft,
   defaultDestination = "",
   defaultAmount = "",
   defaultMemo = "",
   previewMode = true,
+  confirmRecipient = false,
   decimals = 7,
   onSuccess,
   onError,
   className,
   defaultMode = "single",
+  lowBalanceThreshold = DEFAULT_LOW_BALANCE_THRESHOLD_XLM,
 }: TransactionPanelProps = {}) {
   const {
     address,
@@ -158,17 +222,40 @@ export function TransactionPanel({
   } = useSorokit();
   const toast = useOptionalToast();
   const [dest, setDest] = useState(defaultDestination);
+  const [favorites, setFavorites] = useState(readFavoriteRecipients);
+  const [favoritesOpen, setFavoritesOpen] = useState(false);
+  const [sentRecipient, setSentRecipient] = useState("");
+
+  function toggleFavorite(recipient: string) {
+    const next = favorites.includes(recipient)
+      ? favorites.filter((entry) => entry !== recipient)
+      : [recipient, ...favorites].slice(0, 50);
+    setFavorites(next);
+    try {
+      localStorage.setItem(FAVORITE_RECIPIENTS_KEY, JSON.stringify(next));
+    } catch {
+      // Keep the current list usable when browser storage is unavailable.
+    }
+  }
   const [destDirty, setDestDirty] = useState(false);
   const [amount, setAmount] = useState(defaultAmount);
   const [amountDirty, setAmountDirty] = useState(false);
   const [asset, setAsset] = useState("XLM");
   const [memoType, setMemoType] = useState<MemoType>("text");
   const [memo, setMemo] = useState(defaultMemo);
+  const [clearedForm, setClearedForm] = useState<{
+    dest: string;
+    amount: string;
+    memo: string;
+  } | null>(null);
   const [state, setState] = useState<State>("idle");
+  const [receiptAmount, setReceiptAmount] = useState<string>();
   const [result, setResult] = useState<TxResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<TransactionPreviewData | null>(null);
   const [isBuildingPreview, setIsBuildingPreview] = useState(false);
+  const [confirmingRecipient, setConfirmingRecipient] = useState(false);
+  const [showSimulation, setShowSimulation] = useState(false);
   const [estimatedFeeXlm, setEstimatedFeeXlm] = useState(0);
 
   // Template state
@@ -188,7 +275,37 @@ export function TransactionPanel({
   const isBatchSubmittingRef = useRef(false);
   const formId = useId();
 
+  // Ctrl+Z / Ctrl+Shift+Z history of the single payment fields.
+  const { undo, redo } = useUndoHistory(
+    { dest, amount, asset, memoType, memo },
+    (values) => {
+      setDest(values.dest);
+      setAmount(values.amount);
+      setAsset(values.asset);
+      setMemoType(values.memoType);
+      setMemo(values.memo);
+      setDestDirty(true);
+      setAmountDirty(true);
+    },
+  );
+
   const [mode, setMode] = useState<"single" | "multi">(defaultMode);
+  const loadedDraft = useRef<PaymentDraft | undefined>(undefined);
+  useEffect(() => {
+    if (!draft || draft === loadedDraft.current || state === "loading") return;
+    loadedDraft.current = draft;
+    setMode("single");
+    setDest(draft.destination);
+    setDestDirty(false);
+    setAsset(draft.asset);
+    setAmount(draft.amount);
+    setAmountDirty(false);
+    setMemo("");
+    setPreview(null);
+    setResult(null);
+    setError(null);
+    setState("idle");
+  }, [draft, state]);
   const [multiRows, setMultiRows] = useState<MultiSendRow[]>([
     { id: "row-1", destination: "", amount: "", asset: "XLM", status: "idle" },
     { id: "row-2", destination: "", amount: "", asset: "XLM", status: "idle" },
@@ -201,6 +318,67 @@ export function TransactionPanel({
     failed: number;
   } | null>(null);
   const [batchCompleted, setBatchCompleted] = useState(false);
+
+  // Saved form draft (#1240): the stored copy is offered back once on mount and
+  // is left alone until the user recovers or discards it.
+  const [savedDraft, setSavedDraft] = useState<TransactionDraft | null>(loadTransactionDraft);
+
+  useEffect(() => {
+    if (savedDraft) return;
+    if (!destDirty && !amountDirty && memo === defaultMemo) return;
+    if (!dest && !amount && !memo) {
+      clearTransactionDraft();
+    } else {
+      saveTransactionDraft({ destination: dest, amount, memoType, memo });
+    }
+  }, [savedDraft, destDirty, amountDirty, dest, amount, memoType, memo, defaultMemo]);
+
+  function recoverDraft() {
+    if (!savedDraft) return;
+    setDest(savedDraft.destination);
+    setAmount(savedDraft.amount);
+    if (MEMO_TYPES.some((m) => m.value === savedDraft.memoType)) {
+      setMemoType(savedDraft.memoType as MemoType);
+    }
+    setMemo(savedDraft.memo);
+    setDestDirty(savedDraft.destination !== "");
+    setAmountDirty(savedDraft.amount !== "");
+    setSavedDraft(null);
+  }
+
+  function discardDraft() {
+    clearTransactionDraft();
+    setSavedDraft(null);
+  }
+
+  // Paste & Validate (#1241): only a valid address from the clipboard is inserted.
+  const [pasteError, setPasteError] = useState<string | null>(null);
+
+  async function handlePasteAddress() {
+    setPasteError(null);
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!validateStellarAddress(text)) {
+        setPasteError("Clipboard does not contain a valid Stellar address");
+        return;
+      }
+      setDest(text);
+      setDestDirty(true);
+    } catch {
+      setPasteError("Could not read the clipboard");
+    }
+  }
+
+  // USD equivalent (#1242): off by default, and nothing is fetched while hidden.
+  const [showUsd, setShowUsd] = useState(false);
+  const { price: xlmUsdPrice, failed: usdPriceFailed } = useXlmUsdPrice(showUsd);
+
+  // Recent recipients (#1243): shown while the destination field has focus.
+  const [recents, setRecents] = useState<string[]>(loadRecentRecipients);
+  const [showRecents, setShowRecents] = useState(false);
+  const recentMatches = recents.filter(
+    (a) => a !== dest.trim() && a.includes(dest.trim()),
+  );
 
   // Cancel and reset in-flight transaction or batch if the network switches mid-transaction (#1166)
   const prevNetworkRef = useRef(network?.name);
@@ -273,6 +451,8 @@ export function TransactionPanel({
   const isMemoHashType = memoType === "hash" || memoType === "return";
   const isMemoHashValid =
     !isMemoHashType || (memo.trim() !== "" && MEMO_HASH_HEX_PATTERN.test(memo.trim()));
+  const memoUtf8Error =
+    memoType === "text" ? getMemoTextUtf8Error(memo) : null;
 
   // Get XLM balance from balances array
   const xlmBalance = balances.find((b) => b.asset === "XLM")?.balance || "0";
@@ -298,6 +478,36 @@ export function TransactionPanel({
       : parsedAmount <= (selectedAssetBalance ? parseFloat(selectedAssetBalance.balance) : 0));
   const exceedsSpendableBalance =
     isSendingXlm && !isNaN(parsedAmount) && parsedAmount > 0 && parsedAmount > spendableXlm;
+  // #1255: warn (without blocking) when a fundable XLM payment would leave the
+  // account below the configured threshold. Insufficient-balance cases are
+  // already covered by the error above, so they don't also get this warning.
+  const remainingXlmAfterTx = xlmBalanceNumber - estimatedFeeXlm - parsedAmount;
+  const showLowBalanceWarning =
+    isSendingXlm &&
+    lowBalanceThreshold > 0 &&
+    isAmountValid &&
+    hasSufficientBalance &&
+    remainingXlmAfterTx < lowBalanceThreshold;
+
+  // Share of the spendable balance, floored so the result never overshoots it.
+  const presetBase = isSendingXlm
+    ? Math.max(spendableXlm, 0)
+    : selectedAssetBalance
+      ? parseFloat(selectedAssetBalance.balance)
+      : 0;
+  function applyPreset(fraction: number) {
+    const scale = 10 ** decimals;
+    const value = Math.floor(presetBase * fraction * scale + 1e-9) / scale;
+    setAmount(value.toFixed(decimals).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "") || "0");
+    setAmountDirty(true);
+  }
+
+  // Before/after balances for the form as filled in right now.
+  const simulatedAssetAfter =
+    (selectedAssetBalance ? parseFloat(selectedAssetBalance.balance) : 0) -
+    (isNaN(parsedAmount) ? 0 : parsedAmount) -
+    (isSendingXlm ? estimatedFeeXlm : 0);
+  const simulatedXlmAfter = xlmBalanceNumber - estimatedFeeXlm;
 
   const canSubmit =
     isConnected &&
@@ -306,7 +516,8 @@ export function TransactionPanel({
     isAmountValid &&
     hasSufficientBalance &&
     isMemoIdValid &&
-    isMemoHashValid;
+    isMemoHashValid &&
+    memoUtf8Error === null;
 
   function addMultiRow() {
     setMultiRows((prev) => [
@@ -330,6 +541,26 @@ export function TransactionPanel({
     setMultiRows((prev) =>
       prev.map((r) => (r.id === id ? { ...r, ...updates } : r)),
     );
+  }
+
+  function redoForm() {
+    if (!clearedForm) return;
+    setDest(clearedForm.dest);
+    setAmount(clearedForm.amount);
+    setMemo(clearedForm.memo);
+    setDestDirty(true);
+    setAmountDirty(true);
+    setClearedForm(null);
+  }
+
+  function clearForm() {
+    if (dest || amount || memo) setClearedForm({ dest, amount, memo });
+    setDest("");
+    setAmount("");
+    setMemo("");
+    setDestDirty(false);
+    setAmountDirty(false);
+    setError(null);
   }
 
   function resetMultiSend() {
@@ -484,6 +715,13 @@ export function TransactionPanel({
       setState("error");
       return;
     }
+    const utf8Error = memoType === "text" ? getMemoTextUtf8Error(memo) : null;
+    if (utf8Error) {
+      setError(utf8Error);
+      setState("error");
+      onError?.(utf8Error);
+      return;
+    }
     isSubmittingRef.current = true;
 
     // Cancel previous requests
@@ -527,6 +765,8 @@ export function TransactionPanel({
         onError?.(message);
         return;
       }
+      setReceiptAmount(`${amount} ${selectedAsset}`);
+      setSentRecipient(dest.trim());
       setResult(data);
       setState("success");
       toast?.success("Transaction sent", {
@@ -543,6 +783,8 @@ export function TransactionPanel({
         `${amount.trim()} ${selectedAsset} to ${dest.trim()}`,
       );
       onSuccess?.(data!);
+      setRecents(addRecentRecipient(dest.trim()));
+      clearTransactionDraft();
       setDest("");
       setAmount("");
       setMemo("");
@@ -790,6 +1032,14 @@ export function TransactionPanel({
     e.preventDefault();
     if (state === "loading" || !address || !canSubmit || isSubmittingRef.current)
       return;
+    if (confirmRecipient) {
+      setConfirmingRecipient(true);
+      return;
+    }
+    continueSubmit();
+  }
+
+  function continueSubmit() {
     if (scheduledTime) {
       handleScheduleTransaction();
       return;
@@ -933,7 +1183,12 @@ export function TransactionPanel({
                 )}
               </div>
             </div>
-            <TransactionStatusTracker hash={result.hash} className="mt-2" />
+            {sentRecipient && (
+              <Button type="button" size="sm" variant="ghost" onClick={() => toggleFavorite(sentRecipient)}>
+                {favorites.includes(sentRecipient) ? "Remove favorite recipient" : "☆ Favorite recipient"}
+              </Button>
+            )}
+            <TransactionStatusTracker hash={result.hash} amount={receiptAmount} className="mt-2" />
           </div>
         ) : !isConnected ? (
           <div className="flex flex-col items-center gap-3 py-8">
@@ -1198,12 +1453,32 @@ export function TransactionPanel({
             id={formId}
             onSubmit={handleFormSubmit}
             onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+                e.preventDefault();
+                if (e.shiftKey) redo();
+                else undo();
+                return;
+              }
               if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
                 handleFormSubmit(e);
               }
             }}
             className="flex flex-col gap-5"
           >
+            {savedDraft && (
+              <div
+                data-testid="draft-recovery"
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12px] text-ink-2"
+              >
+                <span className="flex-1">Recover your unsaved transaction?</span>
+                <Button type="button" variant="ghost" size="sm" onClick={recoverDraft}>
+                  Recover
+                </Button>
+                <Button type="button" variant="ghost" size="sm" onClick={discardDraft}>
+                  Discard
+                </Button>
+              </div>
+            )}
             {templates.length > 0 && (
               <div className="flex items-end gap-2">
                 <div className="flex-1">
@@ -1238,10 +1513,20 @@ export function TransactionPanel({
                 )}
               </div>
             )}
+            <div onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setFavoritesOpen(false);
+            }}>
             <Input
               label="Destination Address"
+              onFocus={() => {
+                setFavoritesOpen(true);
+                setShowRecents(true);
+              }}
+              onKeyDown={(event) => { if (event.key === "Escape") setFavoritesOpen(false); }}
               placeholder="G..."
               value={dest}
+              autoComplete="off"
+              onBlur={() => setShowRecents(false)}
               onChange={(e) => {
                 setDest(e.target.value);
                 setDestDirty(true);
@@ -1259,6 +1544,62 @@ export function TransactionPanel({
               }
               disabled={state === "loading"}
             />
+            {favoritesOpen && favorites.length > 0 && (
+              <ul aria-label="Favorite recipients" className="mt-1 rounded-lg border border-line bg-surface p-2">
+                {favorites.map((recipient) => (
+                  <li key={recipient} className="flex items-center gap-2">
+                    <button type="button" className="min-w-0 flex-1 truncate text-left" title={recipient}
+                      onClick={() => { setDest(recipient); setDestDirty(true); setFavoritesOpen(false); }}>
+                      {recipient}
+                    </button>
+                    <button type="button" aria-label={`Remove favorite ${recipient}`} onClick={() => toggleFavorite(recipient)}>×</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {showRecents && recentMatches.length > 0 && (
+              <ul
+                aria-label="Recent recipients"
+                data-testid="recent-recipients"
+                className="-mt-4 flex flex-col overflow-hidden rounded-lg border border-line bg-surface-2"
+              >
+                {recentMatches.map((addr) => (
+                  <li key={addr}>
+                    <button
+                      type="button"
+                      title={addr}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setDest(addr);
+                        setDestDirty(true);
+                        setShowRecents(false);
+                      }}
+                      className="w-full px-3 py-2 text-left font-mono text-[12px] text-ink-2 hover:bg-surface-3"
+                    >
+                      {truncateAddress(addr, 8, 8)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="-mt-3 flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handlePasteAddress}
+                disabled={state === "loading"}
+                data-testid="paste-address-btn"
+              >
+                Paste &amp; Validate
+              </Button>
+              {pasteError && (
+                <span role="alert" className="text-[11px] text-red">
+                  {pasteError}
+                </span>
+              )}
+            </div>
+            </div>
             <Select
               label="Asset"
               value={selectedAsset}
@@ -1317,10 +1658,42 @@ export function TransactionPanel({
               }
               disabled={state === "loading"}
             />
+            <div className="-mt-3 flex items-center gap-2 text-[11px] text-ink-3">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowUsd((v) => !v)}
+                aria-pressed={showUsd}
+                data-testid="toggle-usd-btn"
+              >
+                {showUsd ? "Hide USD value" : "Show USD value"}
+              </Button>
+              {showUsd && selectedAsset === "XLM" && (
+                <span data-testid="usd-equivalent">
+                  {usdPriceFailed && xlmUsdPrice === null
+                    ? "USD price unavailable"
+                    : xlmUsdPrice === null
+                      ? "Loading USD price…"
+                      : isAmountValid
+                        ? `≈ $${(parsedAmount * xlmUsdPrice).toLocaleString("en-US", {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })} USD`
+                        : `1 XLM ≈ $${xlmUsdPrice.toFixed(4)} USD`}
+                </span>
+              )}
+            </div>
             {amountDirty && exceedsSpendableBalance && (
               <Badge variant="error" dot live data-testid="balance-warning-badge">
                 Exceeds spendable balance (amount + est. fee of {estimatedFeeXlm.toFixed(7)}{" "}
                 XLM)
+              </Badge>
+            )}
+            {amountDirty && showLowBalanceWarning && (
+              <Badge variant="warning" dot live data-testid="low-balance-warning">
+                Your remaining balance will be {formatXlm(remainingXlmAfterTx)} XLM (below{" "}
+                {formatXlm(lowBalanceThreshold)} XLM)
               </Badge>
             )}
             <Select
@@ -1368,11 +1741,13 @@ export function TransactionPanel({
                     );
                   }}
                   error={
-                    memoType === "id" && memo.trim() !== "" && !isMemoIdValid
-                      ? "Memo ID must be an unsigned integer"
-                      : isMemoHashType && memo.trim() !== "" && !isMemoHashValid
-                        ? `Memo must be a ${MEMO_HASH_HEX_LENGTH}-character hex string`
-                        : undefined
+                    memoType === "text" && memoUtf8Error
+                      ? memoUtf8Error
+                      : memoType === "id" && memo.trim() !== "" && !isMemoIdValid
+                        ? "Memo ID must be an unsigned integer"
+                        : isMemoHashType && memo.trim() !== "" && !isMemoHashValid
+                          ? `Memo must be a ${MEMO_HASH_HEX_LENGTH}-character hex string`
+                          : undefined
                   }
                   disabled={state === "loading"}
                 />
@@ -1554,6 +1929,47 @@ export function TransactionPanel({
         </div>
       </div>
 
+      {confirmingRecipient && (
+        <div
+          className="px-5 py-4 border-t border-line flex flex-col gap-3"
+          role="alertdialog"
+          aria-label="Confirm recipient"
+          data-testid="confirm-recipient"
+        >
+          <p className="text-[12px] font-medium text-ink-2">
+            Is this the right recipient?
+          </p>
+          <p
+            className="font-mono text-[13px] font-semibold text-ink break-all"
+            data-testid="confirm-recipient-address"
+          >
+            {dest.trim()}
+          </p>
+          <div className="flex gap-2 justify-end">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setConfirmingRecipient(false)}
+              data-testid="confirm-recipient-edit"
+            >
+              Go back and edit
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setConfirmingRecipient(false);
+                if (canSubmit) continueSubmit();
+              }}
+              data-testid="confirm-recipient-yes"
+            >
+              Yes, continue
+            </Button>
+          </div>
+        </div>
+      )}
+
       <div className="px-5 py-4 border-t border-line flex items-center gap-3">
         {mode === "multi" ? (
           <div className="flex flex-wrap items-center gap-3 w-full">
@@ -1609,12 +2025,33 @@ export function TransactionPanel({
             New Transaction
           </Button>
         ) : (
+          <>
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            onClick={clearForm}
+            data-testid="clear-form"
+          >
+            Clear Form
+          </Button>
+          {clearedForm && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              onClick={redoForm}
+              data-testid="redo-form"
+            >
+              Redo
+            </Button>
+          )}
           <Button
             type="submit"
             form={formId}
             size="md"
             loading={state === "loading" || isBuildingPreview}
-            disabled={!canSubmit}
+            disabled={!canSubmit || confirmingRecipient}
             data-testid="submit-transaction"
           >
             {state === "loading"
@@ -1625,6 +2062,7 @@ export function TransactionPanel({
                   ? `Schedule ${selectedAsset}`
                   : `Send ${selectedAsset}`}
           </Button>
+          </>
         )}
       </div>
 

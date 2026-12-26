@@ -131,9 +131,14 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         {label && (
           <label
             htmlFor={inputId}
-            className="text-[12px] font-medium text-ink-2"
+            className="text-[11px] sm:text-[12px] font-medium text-ink-2"
           >
             {label}
+            {props.required && (
+              <span aria-hidden="true" className="ml-0.5 text-red">
+                *
+              </span>
+            )}
           </label>
         )}
         {multiline ? (
@@ -235,16 +240,34 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             )}
           </div>
         )}
-        <div className="min-h-[18px] relative">
-          <p
-            id={`${inputId}-error`}
+        <div className="min-h-[24px] relative">
+          <div
+            data-testid="input-error-container"
+            role={error ? "alert" : undefined}
             className={cn(
-              "absolute inset-x-0 top-0 text-[11px] text-red transition-opacity duration-150",
+              "absolute inset-x-0 top-0 text-[11px] text-error-fg transition-opacity duration-150",
               error ? "opacity-100" : "opacity-0 pointer-events-none",
             )}
           >
-            {error || ""}
-          </p>
+            {error && (
+              <span
+                aria-hidden="true"
+                data-testid="input-error-icon"
+                className="shrink-0 text-[11px] font-bold text-red-700 dark:text-red-200"
+              >
+                ✕
+              </span>
+            )}
+            <p
+              id={`${inputId}-error`}
+              className={cn(
+                "text-[11px] font-medium text-red-700 dark:text-red-200 transition-opacity duration-150",
+                error ? "opacity-100" : "opacity-0 pointer-events-none",
+              )}
+            >
+              {error || ""}
+            </p>
+          </div>
           <p
             id={`${inputId}-hint`}
             data-testid="input-hint"

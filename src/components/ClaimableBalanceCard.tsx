@@ -4,9 +4,10 @@ import { CopyAddressButton } from "@/components/CopyAddressButton";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { SkeletonCard } from "@/components/ui/Skeleton";
+import { useOptionalToast } from "@/context/ToastContext";
 import { useSorokit } from "@/context/useSorokit";
 import type { ClaimableBalance } from "@/lib/client";
-import { cn, safeFormat, truncateAddress } from "@/lib/utils";
+import { cn, formatBalance, safeFormat, truncateAddress } from "@/lib/utils";
 
 function isPredicateExpired(predicate: unknown, _currentTime: number): boolean {
   if (!predicate || typeof predicate !== "object") return false;
@@ -51,6 +52,7 @@ export function BalanceRow({
   onClaimed,
 }: BalanceRowProps) {
   const { client } = useSorokit();
+  const toast = useOptionalToast();
   const [claiming, setClaiming] = useState(false);
   const [claimed, setClaimed] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
@@ -98,6 +100,9 @@ export function BalanceRow({
         return;
       }
       setClaimed(true);
+      toast?.success("Balance claimed", {
+        message: `Claimed ${safeFormat(cb.amount)} ${assetCode}`,
+      });
       // Hand the id up so the parent removes this row immediately
       onClaimed?.(cb.id);
     } catch (err) {
@@ -113,6 +118,7 @@ export function BalanceRow({
     // is blocked - swallow it so it is never an unhandled rejection.
     void Promise.resolve(navigator.clipboard?.writeText(cb.id)).catch(() => {});
     setCopiedId(true);
+    toast?.success("Balance ID copied", { duration: 2000 });
     setTimeout(() => setCopiedId(false), 1600);
   }
 
@@ -120,8 +126,8 @@ export function BalanceRow({
     <div className="flex items-center justify-between px-5 py-4 border-b border-line last:border-0 gap-4">
       <div className="flex flex-col gap-1.5 min-w-0">
         <div className="flex items-center gap-2">
-          <span className="text-[14px] font-semibold text-ink">
-            {safeFormat(cb.amount)}
+          <span className="text-[14px] font-mono font-semibold tabular-nums text-ink">
+            {formatBalance(cb.amount)}
           </span>
           <Badge variant="teal">{assetCode}</Badge>
           {expired && <Badge variant="error">Expired</Badge>}
@@ -190,7 +196,9 @@ export function BalanceRow({
               Confirm Claim
             </h4>
             <p className="text-[13px] text-ink-2 mb-4">
-              You are about to claim {safeFormat(cb.amount)} {assetCode}. This
+              You are about to claim{" "}
+              <span className="font-mono tabular-nums">{formatBalance(cb.amount)}</span>{" "}
+              {assetCode}. This
               action cannot be undone.
             </p>
             <div className="flex items-center justify-end gap-3">

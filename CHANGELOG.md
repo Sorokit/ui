@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ContractEventFeed` accepts an optional `pageSize` to split the fetched events
+  into pages with Prev/Next controls (#1300).
 - Bundle size tracking with `size-limit` and a 50 KB gzipped budget for the
   published ES and CommonJS bundles (`npm run size`).
 - `npm run test:exports` script to type-check the public API surface in CI.
@@ -20,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `TransactionHistoryTable` sorts the Fee column by amount instead of as text,
+  so a fee of 1000 no longer sorts below 200 (#1302).
+- `useFeeData` returns a stable object, keeps the same `fee` reference while
+  prices are unchanged, and no longer refetches a still-fresh estimate (#1307).
+- `/staking` opens the staking dashboard, and section URLs tolerate trailing
+  slashes and letter case (#1308).
+- IPFS gateway URLs (path and subdomain style) are recognised and fall back to
+  the public gateways when their own gateway fails (#1310).
+- Staking APY is compounded when a validator reports an APR, and yield
+  projections use the compounded daily rate (#1312).
 - `NetworkBanner` no longer renders on the Network screen, removing the
   redundant "You are on <Network>" banner when the active network is already
   shown in the screen's content (#170).

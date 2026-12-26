@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { clearActivityTimelineFilters } from "@/lib/activity-timeline-storage";
 import type {
   AccountData,
   Balance,
@@ -515,6 +516,9 @@ export function SorokitProvider({
       // #353 — a fresh session shouldn't carry over error history from
       // whatever the previous wallet connection ran into.
       setErrorHistory([]);
+      // #1035 — clear any persisted ActivityTimeline filters stored in
+      // sessionStorage, even if the user disconnected from another screen.
+      clearActivityTimelineFilters();
 
       // Reported after the reset so the failure isn't cleared along with it.
       if (disconnectError) reportError(disconnectError, "wallet", "error");

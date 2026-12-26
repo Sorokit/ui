@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { RecoveryCodePanel } from "@/components/RecoveryCodePanel";
 import { RecoveryGuide } from "@/components/RecoveryGuide";
 import { SeedPhraseInput } from "@/components/SeedPhraseInput";
 import { Badge } from "@/components/ui/Badge";
@@ -104,6 +105,8 @@ export function RecoveryScreen() {
       </div>
 
       <RecoveryGuide />
+
+      <RecoveryCodePanel />
 
       {/* Security Audit & Recommendations */}
       <Card className="border-line bg-surface">
